@@ -51,12 +51,32 @@ export interface EntradaSesionRunning {
   notas?: string;
 }
 
+export type TipoSerieGym = 'normal' | 'drop_set' | 'calentamiento' | 'fallo';
+
+export interface BajadaDropSet {
+  id: string;
+  pesoKg: number;
+  repeticiones: number;
+}
+
+export interface SerieGym {
+  id: string;
+  numeroSerie: number;
+  tipo: TipoSerieGym;
+  pesoKg: number;
+  repeticiones: number;
+  completada: boolean;
+  bajadasDrop?: BajadaDropSet[];
+  rpe?: number;
+}
+
 export interface EntradaEjercicioGym {
   nombre: string;
   series: number;
   repeticiones: number;
   pesoKg: number;
   notas?: string;
+  seriesDetalle?: SerieGym[];
 }
 
 export interface EntradaSesionGym {

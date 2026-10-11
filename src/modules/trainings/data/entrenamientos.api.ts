@@ -9,6 +9,7 @@ import {
   type PlantillaGym,
   type RutinaGymSemanal,
   type RutinaRunningSemanal,
+  type SerieGym,
   type TipoRunning,
 } from '@/src/modules/trainings/domain/tipos-entrenamiento';
 import { clienteSupabase } from '@/src/shared/integrations/supabase/cliente-supabase';
@@ -153,15 +154,81 @@ function validarDiaSemana(diaSemana: number): asserts diaSemana is DiaSemana {
   }
 }
 
+const PREFIJO_SERIES_JSON = '<!--21K_SERIES:';
+const SUFIJO_SERIES_JSON = ':21K_SERIES-->';
+
+export function empaquetarNotasConSeries(notasTexto?: string, seriesDetalle?: SerieGym[]): string | undefined {
+  if (!seriesDetalle || seriesDetalle.length === 0) {
+    return normalizarNotas(notasTexto) ?? undefined;
+  }
+  const serialized = JSON.stringify(seriesDetalle);
+  const block = `${PREFIJO_SERIES_JSON}${serialized}${SUFIJO_SERIES_JSON}`;
+  const textoLimpio = normalizarNotas(notasTexto);
+  return textoLimpio ? `${textoLimpio}\n${block}` : block;
+}
+
+export function desempaquetarNotasConSeries(notasCrudas?: string | null): {
+  notas?: string;
+  seriesDetalle?: SerieGym[];
+} {
+  if (!notasCrudas) {
+    return { notas: undefined, seriesDetalle: undefined };
+  }
+  const idxInicio = notasCrudas.indexOf(PREFIJO_SERIES_JSON);
+  const idxFin = notasCrudas.indexOf(SUFIJO_SERIES_JSON);
+  if (idxInicio !== -1 && idxFin !== -1 && idxFin > idxInicio) {
+    const jsonStr = notasCrudas.substring(idxInicio + PREFIJO_SERIES_JSON.length, idxFin);
+    const textoAntes = notasCrudas.substring(0, idxInicio);
+    const textoDespues = notasCrudas.substring(idxFin + SUFIJO_SERIES_JSON.length);
+    const textoLimpio = (textoAntes + textoDespues).trim();
+    try {
+      const parsed = JSON.parse(jsonStr) as SerieGym[];
+      return {
+        notas: textoLimpio.length > 0 ? textoLimpio : undefined,
+        seriesDetalle: parsed,
+      };
+    } catch {
+      return { notas: notasCrudas.trim() || undefined, seriesDetalle: undefined };
+    }
+  }
+  return { notas: notasCrudas.trim() || undefined, seriesDetalle: undefined };
+}
+
+export function generarSeriesDetallePorDefecto(series: number, reps: number, peso: number): SerieGym[] {
+  const cantidad = Math.max(series, 1);
+  return Array.from({ length: cantidad }, (_, i) => ({
+    id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`,
+    numeroSerie: i + 1,
+    tipo: 'normal',
+    pesoKg: peso,
+    repeticiones: reps,
+    completada: false,
+  }));
+}
+
 function sanitizarEjercicios(ejercicios: EntradaEjercicioGym[]) {
   const ejerciciosValidos = ejercicios
-    .map((ejercicio) => ({
-      nombre: ejercicio.nombre.trim(),
-      series: Number(ejercicio.series),
-      repeticiones: Number(ejercicio.repeticiones),
-      pesoKg: Number(ejercicio.pesoKg),
-      notas: normalizarNotas(ejercicio.notas) ?? undefined,
-    }))
+    .map((ejercicio) => {
+      let series = Number(ejercicio.series) || 0;
+      let reps = Number(ejercicio.repeticiones) || 0;
+      let peso = Number(ejercicio.pesoKg) || 0;
+
+      if (ejercicio.seriesDetalle && ejercicio.seriesDetalle.length > 0) {
+        series = ejercicio.seriesDetalle.length;
+        reps = ejercicio.seriesDetalle[0]?.repeticiones || reps || 10;
+        const pesos = ejercicio.seriesDetalle.map((s) => s.pesoKg).filter((p) => p > 0);
+        peso = pesos.length > 0 ? Math.max(...pesos) : peso;
+      }
+
+      return {
+        nombre: ejercicio.nombre.trim(),
+        series: Math.max(series, 1),
+        repeticiones: Math.max(reps, 1),
+        pesoKg: Math.max(peso, 0),
+        notas: empaquetarNotasConSeries(ejercicio.notas, ejercicio.seriesDetalle),
+        seriesDetalle: ejercicio.seriesDetalle,
+      };
+    })
     .filter((ejercicio) => ejercicio.nombre.length > 0 && ejercicio.series > 0 && ejercicio.repeticiones > 0);
 
   if (ejerciciosValidos.length === 0) {
@@ -185,12 +252,16 @@ function mapearRunning(fila: FilaSesionRunning): RegistroRunning {
 }
 
 function mapearEjercicioGym(fila: FilaEjercicioGym): EntradaEjercicioGym {
+  const { notas, seriesDetalle } = desempaquetarNotasConSeries(fila.notas);
   return {
     nombre: fila.nombre_ejercicio,
     series: fila.series,
     repeticiones: fila.repeticiones,
     pesoKg: Number(fila.peso_kg),
-    notas: fila.notas ?? undefined,
+    notas,
+    seriesDetalle:
+      seriesDetalle ??
+      generarSeriesDetallePorDefecto(fila.series, fila.repeticiones, Number(fila.peso_kg)),
   };
 }
 
@@ -216,13 +287,23 @@ function mapearRutinaGymSemanal(fila: FilaRutinaGymSemanalConEjercicios): Rutina
     id: fila.id,
     diaSemana: fila.dia_semana,
     notas: fila.notas ?? undefined,
-    ejercicios: ejerciciosOrdenados.map((ejercicio) => ({
-      nombre: ejercicio.nombre_ejercicio,
-      series: ejercicio.series,
-      repeticiones: ejercicio.repeticiones,
-      pesoKg: Number(ejercicio.peso_kg),
-      notas: ejercicio.notas ?? undefined,
-    })),
+    ejercicios: ejerciciosOrdenados.map((ejercicio) => {
+      const { notas, seriesDetalle } = desempaquetarNotasConSeries(ejercicio.notas);
+      return {
+        nombre: ejercicio.nombre_ejercicio,
+        series: ejercicio.series,
+        repeticiones: ejercicio.repeticiones,
+        pesoKg: Number(ejercicio.peso_kg),
+        notas,
+        seriesDetalle:
+          seriesDetalle ??
+          generarSeriesDetallePorDefecto(
+            ejercicio.series,
+            ejercicio.repeticiones,
+            Number(ejercicio.peso_kg)
+          ),
+      };
+    }),
     createdAt: fila.created_at,
   };
 }
@@ -550,13 +631,23 @@ export async function listarPlantillasGym(): Promise<PlantillaGym[]> {
       id: filaPlantilla.id,
       nombre: filaPlantilla.nombre_plantilla,
       descripcion: filaPlantilla.descripcion ?? undefined,
-      ejercicios: ejerciciosOrdenados.map((ejercicio) => ({
-        nombre: ejercicio.nombre_ejercicio,
-        series: ejercicio.series,
-        repeticiones: ejercicio.repeticiones,
-        pesoKg: Number(ejercicio.peso_kg),
-        notas: ejercicio.notas ?? undefined,
-      })),
+      ejercicios: ejerciciosOrdenados.map((ejercicio) => {
+        const { notas, seriesDetalle } = desempaquetarNotasConSeries(ejercicio.notas);
+        return {
+          nombre: ejercicio.nombre_ejercicio,
+          series: ejercicio.series,
+          repeticiones: ejercicio.repeticiones,
+          pesoKg: Number(ejercicio.peso_kg),
+          notas,
+          seriesDetalle:
+            seriesDetalle ??
+            generarSeriesDetallePorDefecto(
+              ejercicio.series,
+              ejercicio.repeticiones,
+              Number(ejercicio.peso_kg)
+            ),
+        };
+      }),
     };
   });
 }
