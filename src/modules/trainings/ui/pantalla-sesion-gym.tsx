@@ -2,18 +2,21 @@ import { router, useLocalSearchParams } from 'expo-router';
 import {
   ArrowLeft,
   CalendarDays,
-  CheckCircle2,
   Copy,
   Dumbbell,
   Flame,
   Plus,
+  RotateCcw,
   Save,
+  Sparkles,
   Trash2,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import DateTimePicker, { type DateTimePickerEvent } from '@react-native-community/datetimepicker';
 
+import { obtenerAjusteRutinaDiaria } from '@/src/modules/coach/data/ajustes-diarios.api';
+import { type AjusteRutinaDiaria } from '@/src/modules/coach/domain/tipos-coach';
 import {
   crearPlantillaGym,
   duplicarRegistroGym,
@@ -47,7 +50,7 @@ import {
   type DiaSemana,
 } from '@/src/shared/utils/dias-semana';
 import { convertirFechaIsoEnUtc, convertirFechaEnIso, obtenerFechaIsoActual } from '@/src/shared/utils/fechas';
-import { coloresBase, espaciadoBase, radiosBase, sombrasNeon } from '@/src/shared/theme/tokens-ui';
+import { coloresBase, espaciadoBase, radiosBase } from '@/src/shared/theme/tokens-ui';
 
 const plantillasBase: PlantillaGym[] = [
   {
@@ -215,6 +218,7 @@ export function PantallaSesionGym() {
   const [notas, setNotas] = useState('');
   const [ejercicios, setEjercicios] = useState<EjercicioEditableCompleto[]>([crearEjercicioVacio()]);
   const [temporizadorActivo, setTemporizadorActivo] = useState(false);
+  const [ajusteDiarioActivo, setAjusteDiarioActivo] = useState<AjusteRutinaDiaria | null>(null);
 
   // Plantillas
   const [plantillasUsuario, setPlantillasUsuario] = useState<PlantillaGym[]>([]);
@@ -308,10 +312,12 @@ export function PantallaSesionGym() {
 
     const cargar = async () => {
       try {
-        const [sesion, plantillas, rutinas] = await Promise.all([
+        const fechaParaDia = fechaPrefijada ?? obtenerFechaIsoActual();
+        const [sesion, plantillas, rutinas, ajusteDiario] = await Promise.all([
           gymId ? obtenerRegistroGym(gymId) : Promise.resolve(null),
           listarPlantillasGym(),
           listarRutinasGymSemanales(),
+          gymId ? Promise.resolve(null) : obtenerAjusteRutinaDiaria(fechaParaDia).catch(() => null),
         ]);
 
         if (!montado) {
@@ -320,6 +326,7 @@ export function PantallaSesionGym() {
 
         setPlantillasUsuario(plantillas);
         setRutinasSemanales(ordenarRutinasPorDia(rutinas));
+        setAjusteDiarioActivo(ajusteDiario);
 
         if (gymId) {
           if (!sesion) {
@@ -332,9 +339,14 @@ export function PantallaSesionGym() {
           setFechaSesion(sesion.fechaSesion);
           setNotas(sesion.notas ?? '');
           setEjercicios(sesion.ejercicios.map(mapearEntradaAEjercicioEditable));
+        } else if (ajusteDiario && !ajusteDiario.gymDesactivado && ajusteDiario.gymEjercicios?.length) {
+          // Precarga prioritaria de la adaptación puntual de hoy (sin tocar el plan semanal fijo)
+          setEjercicios(ajusteDiario.gymEjercicios.map(mapearEntradaAEjercicioEditable));
+          if (ajusteDiario.gymNotas) {
+            setNotas(ajusteDiario.gymNotas);
+          }
         } else {
           // Precarga inteligente si hay rutina semanal asignada al día de hoy
-          const fechaParaDia = fechaPrefijada ?? obtenerFechaIsoActual();
           const diaSemanaParaPrecarga = obtenerDiaSemanaActual(obtenerFechaSesionDesdeIso(fechaParaDia));
           const rutinaDelDia = rutinas.find((r) => r.diaSemana === diaSemanaParaPrecarga);
           if (rutinaDelDia && rutinaDelDia.ejercicios.length > 0) {
@@ -359,11 +371,23 @@ export function PantallaSesionGym() {
     return () => {
       montado = false;
     };
-  }, [gymId]);
+  }, [fechaPrefijada, gymId]);
 
   const aplicarPlantilla = (plantilla: PlantillaGym) => {
     setEjercicios(plantilla.ejercicios.map(mapearEntradaAEjercicioEditable));
     Alert.alert('Plantilla cargada', `Se cargó: ${plantilla.nombre}`);
+  };
+
+  const cargarPlanFijoDelDia = () => {
+    const diaParaCargar = obtenerDiaSemanaActual(obtenerFechaSesionDesdeIso(fechaSesion));
+    const rutinaFija = rutinasSemanales.find((r) => r.diaSemana === diaParaCargar);
+    if (!rutinaFija || rutinaFija.ejercicios.length === 0) {
+      Alert.alert('Sin plan fijo', 'No tenés una rutina fija guardada para este día de la semana.');
+      return;
+    }
+    setEjercicios(rutinaFija.ejercicios.map(mapearEntradaAEjercicioEditable));
+    setNotas(rutinaFija.notas ?? '');
+    setAjusteDiarioActivo(null);
   };
 
   const onCambiarFechaSesion = (evento: DateTimePickerEvent, fechaSeleccionada?: Date) => {
@@ -871,6 +895,27 @@ export function PantallaSesionGym() {
       {/* ============================================================== */}
       {tabActiva === 'entrenar' && (
         <View style={estilos.seccionEntrenar}>
+          {/* Banner de adaptación puntual del Coach para hoy */}
+          {ajusteDiarioActivo && !gymId ? (
+            <View style={estilos.bannerAdaptacionCoach}>
+              <View style={estilos.filaEncabezadoBannerCoach}>
+                <View style={estilos.pillBannerCoach}>
+                  <Sparkles color={coloresBase.fondoOscuro} size={12} />
+                  <Text style={estilos.textoPillBannerCoach}>ADAPTADO SOLO PARA HOY</Text>
+                </View>
+                <Pressable style={estilos.botonUsarPlanFijo} onPress={cargarPlanFijoDelDia}>
+                  <RotateCcw color={coloresBase.textoSecundarioOscuro} size={12} />
+                  <Text style={estilos.textoBotonUsarPlanFijo}>Usar plan fijo</Text>
+                </Pressable>
+              </View>
+              <Text style={estilos.textoBannerCoach}>
+                {ajusteDiarioActivo.gymDesactivado
+                  ? `Tu Coach sugirió descanso de gym hoy: ${ajusteDiarioActivo.resumen}`
+                  : ajusteDiarioActivo.resumen}
+              </Text>
+            </View>
+          ) : null}
+
           {/* Barra de Métricas en Vivo */}
           <View style={estilos.barraMetricas}>
             <View style={estilos.itemMetrica}>
@@ -1489,5 +1534,51 @@ const estilos = StyleSheet.create({
   },
   textoBotonDeshabilitado: {
     color: '#656D84',
+  },
+  bannerAdaptacionCoach: {
+    backgroundColor: 'rgba(216,255,62,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(216,255,62,0.38)',
+    borderRadius: radiosBase.md,
+    padding: espaciadoBase.sm,
+    gap: 6,
+    marginBottom: espaciadoBase.sm,
+  },
+  filaEncabezadoBannerCoach: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  pillBannerCoach: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: coloresBase.acentoNeon,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radiosBase.pill,
+  },
+  textoPillBannerCoach: {
+    color: coloresBase.fondoOscuro,
+    fontSize: 10,
+    fontWeight: '900',
+  },
+  botonUsarPlanFijo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 3,
+    paddingHorizontal: 6,
+  },
+  textoBotonUsarPlanFijo: {
+    color: coloresBase.textoSecundarioOscuro,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  textoBannerCoach: {
+    color: '#DCE4F9',
+    fontSize: 12,
+    lineHeight: 18,
   },
 });

@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, Vibration, View } from 'react-native';
 
 import { type TipoSerieGym } from '@/src/modules/trainings/domain/tipos-entrenamiento';
-import { coloresBase, espaciadoBase, radiosBase, sombrasNeon } from '@/src/shared/theme/tokens-ui';
+import { coloresBase, espaciadoBase, radiosBase } from '@/src/shared/theme/tokens-ui';
 
 export interface BajadaDropEditable {
   id: string;

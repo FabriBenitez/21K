@@ -1,4 +1,4 @@
-import { Play, Pause, RotateCcw, X, Plus, Timer } from 'lucide-react-native';
+import { Play, Pause, X, Plus, Timer } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, Vibration } from 'react-native';
 

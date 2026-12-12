@@ -1,8 +1,8 @@
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
-import { Camera, Check, Utensils, X, Loader2 } from 'lucide-react-native';
+import { Camera, Check, Sparkles, Utensils, X } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { Alert, Image, Pressable, StyleSheet, Text, View, TextInput } from 'react-native';
+import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, Text, View, TextInput } from 'react-native';
 
 import { addFoodLog } from '@/src/modules/nutrition/data/food.api';
 import { estimarCalorias, type CalorieEstimation } from '@/src/modules/nutrition/services/gemini.api';
@@ -131,8 +131,8 @@ export default function RutaRegistroComida() {
 
       {isAnalyzing && (
         <View style={estilos.contenedorAnalizando}>
-          <Loader2 color={coloresBase.acentoNeon} size={40} />
-          <Text style={estilos.textoAnalizando}>Analizando con Gemini AI...</Text>
+          <ActivityIndicator color={coloresBase.acentoNeon} size="large" />
+          <Text style={estilos.textoAnalizando}>Analizando plato con Coach IA...</Text>
         </View>
       )}
 
@@ -142,6 +142,19 @@ export default function RutaRegistroComida() {
             <Utensils color={coloresBase.acentoNeon} size={24} />
             <Text style={estilos.tituloResultado}>Resultado IA</Text>
           </View>
+
+          {resultado.notaCoach ? (
+            <View style={estilos.cajaNotaCoach}>
+              <Sparkles color={coloresBase.acentoNeon} size={16} />
+              <Text style={estilos.textoNotaCoach}>{resultado.notaCoach}</Text>
+            </View>
+          ) : null}
+
+          {resultado.ingredientes && resultado.ingredientes.length > 0 ? (
+            <Text style={estilos.textoIngredientes}>
+              Detectado: {resultado.ingredientes.join(', ')}
+            </Text>
+          ) : null}
           
           <Text style={estilos.labelInput}>Comida detectada</Text>
           <TextInput
@@ -189,13 +202,27 @@ export default function RutaRegistroComida() {
             disabled={isSaving}
           >
             {isSaving ? (
-              <Loader2 color={coloresBase.fondoOscuro} size={24} />
+              <ActivityIndicator color={coloresBase.fondoOscuro} size="small" />
             ) : (
               <Check color={coloresBase.fondoOscuro} size={28} strokeWidth={3} />
             )}
             <Text style={estilos.textoBotonGuardar}>
               {isSaving ? 'GUARDANDO...' : 'GUARDAR EN MI DIARIO'}
             </Text>
+          </Pressable>
+
+          <Pressable
+            style={estilos.botonConsultarCoach}
+            onPress={() =>
+              router.push({
+                pathname: '/coach-ia',
+                params: {
+                  promptInicial: `Analice esta comida: ${descripcionManual || resultado.comida} (${caloriasManual || resultado.calorias} kcal, ${carbohidratosManual || resultado.carbohidratos}g carbos, ${proteinasManual || resultado.proteinas}g proteina). Como la ves para mi entrenamiento de hoy o que podria reemplazar?`,
+                },
+              })
+            }>
+            <Sparkles color={coloresBase.acentoNeon} size={16} />
+            <Text style={estilos.textoConsultarCoach}>Preguntar reemplazos al Coach IA</Text>
           </Pressable>
         </View>
       )}
@@ -360,5 +387,45 @@ const estilos = StyleSheet.create({
     fontSize: 18,
     fontWeight: '900',
     letterSpacing: 0.5,
+  },
+  cajaNotaCoach: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: 'rgba(216,255,62,0.1)',
+    borderWidth: 1,
+    borderColor: 'rgba(216,255,62,0.28)',
+    borderRadius: radiosBase.md,
+    padding: espaciadoBase.sm,
+    marginBottom: 4,
+  },
+  textoNotaCoach: {
+    flex: 1,
+    color: coloresBase.textoPrincipalOscuro,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  textoIngredientes: {
+    color: coloresBase.textoSecundarioOscuro,
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 4,
+  },
+  botonConsultarCoach: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: radiosBase.pill,
+    backgroundColor: '#1E2330',
+    borderWidth: 1,
+    borderColor: 'rgba(216,255,62,0.35)',
+    marginTop: espaciadoBase.xs,
+  },
+  textoConsultarCoach: {
+    color: coloresBase.acentoNeon,
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

@@ -16,6 +16,8 @@ export default function RootLayout() {
         <Stack.Screen name="reset-password" options={{ headerShown: false }} />
         <Stack.Screen name="plan-semanal" options={{ headerShown: false, presentation: 'card' }} />
         <Stack.Screen name="sesion-gym" options={{ headerShown: false, presentation: 'card' }} />
+        <Stack.Screen name="registro-comida" options={{ headerShown: false, presentation: 'card' }} />
+        <Stack.Screen name="coach-ia" options={{ headerShown: false, presentation: 'card' }} />
         <Stack.Screen
           name="registro-running"
           options={{ headerShown: false, presentation: 'card' }}

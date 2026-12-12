@@ -1,9 +1,14 @@
 import { router } from 'expo-router';
-import { CalendarClock, Dumbbell, Gauge, PersonStanding, Sparkles, Target } from 'lucide-react-native';
+import { CalendarClock, Dumbbell, Gauge, HeartHandshake, PersonStanding, RotateCcw, Sparkles, Target } from 'lucide-react-native';
 import { type ReactNode, useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 
+import {
+  eliminarAjusteRutinaDiaria,
+  obtenerAjusteRutinaDiaria,
+} from '@/src/modules/coach/data/ajustes-diarios.api';
+import { type AjusteRutinaDiaria } from '@/src/modules/coach/domain/tipos-coach';
 import { obtenerObjetivo21k } from '@/src/modules/goals/data/objetivos.api';
 import { obtenerFraseMotivacionalContextual, type ContextoFrase } from '@/src/modules/motivation/data/frases.api';
 import {
@@ -47,6 +52,7 @@ interface ResumenDashboard {
   volumenFuerza: number;
   rutinaGymHoy: RutinaGymSemanal | null;
   rutinaRunningHoy: RutinaRunningSemanal | null;
+  ajusteHoy: AjusteRutinaDiaria | null;
 }
 
 const resumenInicial: ResumenDashboard = {
@@ -62,6 +68,7 @@ const resumenInicial: ResumenDashboard = {
   volumenFuerza: 0,
   rutinaGymHoy: null,
   rutinaRunningHoy: null,
+  ajusteHoy: null,
 };
 
 function resolverContextoFrase(parametros: {
@@ -103,7 +110,22 @@ function formatearDistanciaRutina(distanciaKm?: number): string | null {
   return `${esEntera ? distanciaKm.toFixed(0) : distanciaKm.toFixed(1)} km`;
 }
 
-function describirRutinaGymHoy(rutina: RutinaGymSemanal | null): string {
+function describirRutinaGymHoy(
+  rutina: RutinaGymSemanal | null,
+  ajusteHoy: AjusteRutinaDiaria | null
+): string {
+  if (ajusteHoy?.gymDesactivado) {
+    return 'Descanso de gym hoy (adaptado por tu Coach).';
+  }
+
+  if (ajusteHoy?.gymEjercicios && ajusteHoy.gymEjercicios.length > 0) {
+    const nombres = ajusteHoy.gymEjercicios
+      .slice(0, 3)
+      .map((e) => e.nombre)
+      .join(', ');
+    return `${ajusteHoy.gymEjercicios.length} ejercicios adaptados: ${nombres}`;
+  }
+
   if (!rutina) {
     return 'No se entreno.';
   }
@@ -120,7 +142,26 @@ function describirRutinaGymHoy(rutina: RutinaGymSemanal | null): string {
   return `${rutina.ejercicios.length} ejercicios: ${ejerciciosPrincipales}`;
 }
 
-function describirRutinaRunningHoy(rutina: RutinaRunningSemanal | null): string {
+function describirRutinaRunningHoy(
+  rutina: RutinaRunningSemanal | null,
+  ajusteHoy: AjusteRutinaDiaria | null
+): string {
+  if (ajusteHoy?.runningDesactivado) {
+    return 'Hoy sin corrida (recuperación sugerida por tu Coach).';
+  }
+
+  if (ajusteHoy?.runningTipo) {
+    const partes = [obtenerEtiquetaTipoRunning(ajusteHoy.runningTipo)];
+    const distancia = formatearDistanciaRutina(ajusteHoy.runningDistanciaKm);
+    if (distancia) {
+      partes.push(distancia);
+    }
+    if (ajusteHoy.runningDetalle) {
+      partes.push(ajusteHoy.runningDetalle);
+    }
+    return partes.join(' - ');
+  }
+
   if (!rutina) {
     return 'No se entreno.';
   }
@@ -156,16 +197,25 @@ export function PantallaDashboard() {
       const rangoSemana = obtenerRangoSemanaIso();
       const fechaHace84Dias = obtenerFechaIsoHaceDias(84);
 
-      const [runningSemana, gymSemana, historial, objetivo, entrenamientosUltimas12Semanas, rutinaGymHoy, rutinaRunningHoy] =
-        await Promise.all([
-          listarRegistrosRunningPorRango(rangoSemana.inicio, rangoSemana.fin),
-          listarRegistrosGymPorRango(rangoSemana.inicio, rangoSemana.fin),
-          listarHistorialEntrenamientos(40),
-          obtenerObjetivo21k(),
-          listarEntrenamientosDominioPorRango(fechaHace84Dias, hoy),
-          obtenerRutinaGymSemanalPorDia(diaActual),
-          obtenerRutinaRunningSemanalPorDia(diaActual),
-        ]);
+      const [
+        runningSemana,
+        gymSemana,
+        historial,
+        objetivo,
+        entrenamientosUltimas12Semanas,
+        rutinaGymHoy,
+        rutinaRunningHoy,
+        ajusteHoy,
+      ] = await Promise.all([
+        listarRegistrosRunningPorRango(rangoSemana.inicio, rangoSemana.fin),
+        listarRegistrosGymPorRango(rangoSemana.inicio, rangoSemana.fin),
+        listarHistorialEntrenamientos(40),
+        obtenerObjetivo21k(),
+        listarEntrenamientosDominioPorRango(fechaHace84Dias, hoy),
+        obtenerRutinaGymSemanalPorDia(diaActual),
+        obtenerRutinaRunningSemanalPorDia(diaActual),
+        obtenerAjusteRutinaDiaria(hoy).catch(() => null),
+      ]);
 
       const kmSemana = runningSemana.reduce((acumulado, item) => acumulado + item.distanciaKm, 0);
       const entrenamientosSemana = runningSemana.length + gymSemana.length;
@@ -207,6 +257,7 @@ export function PantallaDashboard() {
         volumenFuerza,
         rutinaGymHoy,
         rutinaRunningHoy,
+        ajusteHoy,
       });
     } catch (error) {
       const mensaje = error instanceof Error ? error.message : 'No se pudo cargar la pantalla de estadisticas.';
@@ -279,10 +330,53 @@ export function PantallaDashboard() {
           Rutina de hoy - {nombreDiaActual}
         </Text>
 
+        {resumen.ajusteHoy ? (
+          <View style={estilos.bannerAdaptacionHoy}>
+            <View style={estilos.filaEncabezadoAdaptacion}>
+              <View style={estilos.badgeAdaptacionHoy}>
+                <Sparkles color={coloresBase.fondoOscuro} size={12} />
+                <Text style={estilos.textoBadgeAdaptacion}>ADAPTADO SOLO PARA HOY</Text>
+              </View>
+              <Pressable
+                style={estilos.botonRestaurarPlan}
+                onPress={() => {
+                  Alert.alert(
+                    'Restaurar plan normal',
+                    'Volverás a ver tu rutina fija habitual para hoy.',
+                    [
+                      { text: 'Cancelar', style: 'cancel' },
+                      {
+                        text: 'Restaurar',
+                        onPress: async () => {
+                          try {
+                            await eliminarAjusteRutinaDiaria(obtenerFechaIsoActual());
+                            await cargarDashboard();
+                          } catch (error) {
+                            const msg =
+                              error instanceof Error ? error.message : 'No se pudo restaurar el plan.';
+                            Alert.alert('Error', msg);
+                          }
+                        },
+                      },
+                    ]
+                  );
+                }}>
+                <RotateCcw color={coloresBase.textoSecundarioOscuro} size={12} />
+                <Text style={estilos.textoBotonRestaurar}>Restaurar</Text>
+              </Pressable>
+            </View>
+            <Text style={estilos.textoResumenAdaptacion}>{resumen.ajusteHoy.resumen}</Text>
+          </View>
+        ) : null}
+
         <View style={estilos.bloqueRutinaHoy}>
           <Text style={estilos.etiquetaRutinaHoy}>GYM</Text>
-          <Text style={estilos.textoTarjeta}>{describirRutinaGymHoy(resumen.rutinaGymHoy)}</Text>
-          {resumen.rutinaGymHoy?.notas ? (
+          <Text style={estilos.textoTarjeta}>
+            {describirRutinaGymHoy(resumen.rutinaGymHoy, resumen.ajusteHoy)}
+          </Text>
+          {resumen.ajusteHoy?.gymNotas ? (
+            <Text style={estilos.textoRutinaSecundario}>{resumen.ajusteHoy.gymNotas}</Text>
+          ) : resumen.rutinaGymHoy?.notas && !resumen.ajusteHoy?.gymDesactivado ? (
             <Text style={estilos.textoRutinaSecundario}>{resumen.rutinaGymHoy.notas}</Text>
           ) : null}
           <Pressable
@@ -294,7 +388,11 @@ export function PantallaDashboard() {
               })
             }>
             <Text style={estilos.textoBotonEditar}>
-              {resumen.rutinaGymHoy ? 'Editar gym' : 'Configurar gym'}
+              {resumen.ajusteHoy?.gymEjercicios?.length
+                ? 'Entrenar adaptado'
+                : resumen.rutinaGymHoy
+                ? 'Editar gym'
+                : 'Configurar gym'}
             </Text>
           </Pressable>
         </View>
@@ -303,7 +401,9 @@ export function PantallaDashboard() {
 
         <View style={estilos.bloqueRutinaHoy}>
           <Text style={estilos.etiquetaRutinaHoy}>RUNNING</Text>
-          <Text style={estilos.textoTarjeta}>{describirRutinaRunningHoy(resumen.rutinaRunningHoy)}</Text>
+          <Text style={estilos.textoTarjeta}>
+            {describirRutinaRunningHoy(resumen.rutinaRunningHoy, resumen.ajusteHoy)}
+          </Text>
           <Pressable
             style={estilos.botonEditar}
             onPress={() =>
@@ -313,10 +413,28 @@ export function PantallaDashboard() {
               })
             }>
             <Text style={estilos.textoBotonEditar}>
-              {resumen.rutinaRunningHoy ? 'Editar running' : 'Configurar running'}
+              {resumen.ajusteHoy?.runningTipo
+                ? 'Registrar adaptado'
+                : resumen.rutinaRunningHoy
+                ? 'Editar running'
+                : 'Configurar running'}
             </Text>
           </Pressable>
         </View>
+
+        <Pressable
+          style={estilos.botonDiaDificilHome}
+          onPress={() =>
+            router.push({
+              pathname: '/coach-ia',
+              params: { modo: 'dia_dificil' },
+            })
+          }>
+          <HeartHandshake color={coloresBase.acentoNeon} size={16} />
+          <Text style={estilos.textoDiaDificilHome}>
+            {resumen.ajusteHoy ? 'Volver a ajustar hoy con Coach' : '¿Día difícil? Adaptar hoy con Coach'}
+          </Text>
+        </Pressable>
       </View>
 
       <View style={estilos.tarjetaUltimo}>
@@ -583,6 +701,70 @@ const estilos = StyleSheet.create({
     color: '#C8D09A',
     fontSize: 16,
     lineHeight: 24,
+  },
+  bannerAdaptacionHoy: {
+    backgroundColor: 'rgba(216,255,62,0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(216,255,62,0.38)',
+    borderRadius: radiosBase.md,
+    padding: espaciadoBase.sm,
+    gap: 6,
+  },
+  filaEncabezadoAdaptacion: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  badgeAdaptacionHoy: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: coloresBase.acentoNeon,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radiosBase.pill,
+  },
+  textoBadgeAdaptacion: {
+    color: coloresBase.fondoOscuro,
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  botonRestaurarPlan: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  textoBotonRestaurar: {
+    color: coloresBase.textoSecundarioOscuro,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  textoResumenAdaptacion: {
+    color: '#DDE5FA',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  botonDiaDificilHome: {
+    marginTop: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: radiosBase.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(216,255,62,0.35)',
+    backgroundColor: '#1E2332',
+    paddingVertical: 11,
+    paddingHorizontal: espaciadoBase.md,
+  },
+  textoDiaDificilHome: {
+    color: coloresBase.acentoNeon,
+    fontSize: 13,
+    fontWeight: '800',
   },
 });
 

@@ -10,7 +10,7 @@ export const rutasApp = {
     raiz: '/(tabs)',
     inicio: '/(tabs)/index',
     agregar: '/(tabs)/agregar',
-    calendario: '/(tabs)/calendario',
+    entrenamientos: '/(tabs)/entrenamientos',
     estadisticas: '/(tabs)/estadisticas',
     perfil: '/(tabs)/perfil',
   },
@@ -18,5 +18,8 @@ export const rutasApp = {
     sesionGym: '/sesion-gym',
     registroRunning: '/registro-running',
     progresoRunning: '/progreso-running',
+    registroComida: '/registro-comida',
+    planSemanal: '/plan-semanal',
+    coachIa: '/coach-ia',
   },
 } as const;

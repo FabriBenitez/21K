@@ -1,8 +1,10 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { ArrowLeft, CalendarDays, Clock3, PersonStanding, Save, Trash2 } from 'lucide-react-native';
+import { ArrowLeft, CalendarDays, Clock3, PersonStanding, Save, Sparkles, Trash2 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { obtenerAjusteRutinaDiaria } from '@/src/modules/coach/data/ajustes-diarios.api';
+import { type AjusteRutinaDiaria } from '@/src/modules/coach/domain/tipos-coach';
 import {
   eliminarRegistroRunning,
   eliminarRutinaRunningSemanal,
@@ -73,6 +75,7 @@ export function PantallaRegistroRunningManual() {
   const [segundos, setSegundos] = useState('00');
   const [tipo, setTipo] = useState<TipoRunning>('rodaje_suave');
   const [notas, setNotas] = useState('');
+  const [ajusteDiarioActivo, setAjusteDiarioActivo] = useState<AjusteRutinaDiaria | null>(null);
 
   const [rutinasSemanales, setRutinasSemanales] = useState<RutinaRunningSemanal[]>([]);
   const [diaSemanaSeleccionado, setDiaSemanaSeleccionado] = useState<DiaSemana>(() =>
@@ -122,9 +125,11 @@ export function PantallaRegistroRunningManual() {
 
     const cargar = async () => {
       try {
-        const [registro, rutinas] = await Promise.all([
+        const fechaParaDia = fechaPrefijada ?? obtenerFechaIsoActual();
+        const [registro, rutinas, ajusteDiario] = await Promise.all([
           runningId ? obtenerRegistroRunning(runningId) : Promise.resolve(null),
           listarRutinasRunningSemanales(),
+          runningId ? Promise.resolve(null) : obtenerAjusteRutinaDiaria(fechaParaDia).catch(() => null),
         ]);
 
         if (!montado) {
@@ -132,12 +137,21 @@ export function PantallaRegistroRunningManual() {
         }
 
         setRutinasSemanales(ordenarRutinasPorDia(rutinas));
+        setAjusteDiarioActivo(ajusteDiario);
 
         if (!registro) {
           if (runningId) {
             Alert.alert('No encontramos la corrida', 'Puede que haya sido eliminada.', [
               { text: 'Volver', onPress: () => router.back() },
             ]);
+          } else if (ajusteDiario && !ajusteDiario.runningDesactivado && ajusteDiario.runningTipo) {
+            setTipo(ajusteDiario.runningTipo);
+            if (typeof ajusteDiario.runningDistanciaKm === 'number') {
+              setDistancia(ajusteDiario.runningDistanciaKm.toString());
+            }
+            if (ajusteDiario.runningDetalle) {
+              setNotas(ajusteDiario.runningDetalle);
+            }
           }
           return;
         }
@@ -162,7 +176,7 @@ export function PantallaRegistroRunningManual() {
     return () => {
       montado = false;
     };
-  }, [runningId]);
+  }, [fechaPrefijada, runningId]);
 
   const duracionTotalSegundos = useMemo(() => {
     const horasNumero = parsearEntero(horas);
@@ -453,6 +467,22 @@ export function PantallaRegistroRunningManual() {
       </View>
 
       <View style={estilos.separadorSeccion} />
+
+      {ajusteDiarioActivo && !runningId ? (
+        <View style={estilos.bannerAdaptacionRunning}>
+          <Sparkles color={coloresBase.acentoNeon} size={18} />
+          <View style={estilos.alertaTexto}>
+            <Text style={estilos.tituloAdaptacionRunning}>Running adaptado solo para hoy</Text>
+            <Text style={estilos.alertaMensaje}>
+              {ajusteDiarioActivo.runningDesactivado
+                ? `Tu Coach sugirió descanso de corrida hoy: ${ajusteDiarioActivo.resumen}`
+                : `${ajusteDiarioActivo.resumen}${
+                    ajusteDiarioActivo.runningDetalle ? ` (${ajusteDiarioActivo.runningDetalle})` : ''
+                  }`}
+            </Text>
+          </View>
+        </View>
+      ) : null}
 
       <View style={estilos.alertaMeta}>
         <PersonStanding color={coloresBase.acentoNeon} size={22} strokeWidth={2.4} />
@@ -861,5 +891,21 @@ const estilos = StyleSheet.create({
     paddingVertical: espaciadoBase.md,
     color: '#DDE3F4',
     fontSize: 16,
+  },
+  bannerAdaptacionRunning: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: espaciadoBase.sm,
+    borderRadius: radiosBase.lg,
+    borderWidth: 1,
+    borderColor: 'rgba(216,255,62,0.42)',
+    backgroundColor: 'rgba(216,255,62,0.08)',
+    padding: espaciadoBase.md,
+  },
+  tituloAdaptacionRunning: {
+    color: coloresBase.acentoNeon,
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 2,
   },
 });
