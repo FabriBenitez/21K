@@ -44,13 +44,28 @@ async function extraerMensajeErrorEdge(error: unknown, data?: RespuestaEdgeComid
 }
 
 export async function estimarCalorias(imageBase64: string, mimeType: string): Promise<CalorieEstimation> {
-  const { data, error } = await clienteSupabase.functions.invoke<RespuestaEdgeComida>('ai-coach', {
-    body: {
-      action: 'analyze_food',
-      imageBase64,
-      mimeType,
-    },
-  });
+  const invocar = async () =>
+    clienteSupabase.functions.invoke<RespuestaEdgeComida>('ai-coach', {
+      body: {
+        action: 'analyze_food',
+        imageBase64,
+        mimeType,
+      },
+    });
+
+  let { data, error } = await invocar();
+
+  if (
+    error instanceof Error &&
+    (error.message.toLowerCase().includes('failed to send a request') ||
+      error.message.toLowerCase().includes('network request failed'))
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    await clienteSupabase.auth.getSession().catch(() => {});
+    const segundo = await invocar();
+    data = segundo.data;
+    error = segundo.error;
+  }
 
   if (error || !data?.ok || !data.data) {
     const mensaje = await extraerMensajeErrorEdge(error, data);

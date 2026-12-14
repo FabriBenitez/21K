@@ -51,6 +51,19 @@ interface RespuestaEdgeChat {
 }
 
 const CLAVE_STORAGE_CHAT = '21k:coach_mensajes_local';
+const REGEX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function esUuidValido(valor: string): boolean {
+  return REGEX_UUID.test(valor);
+}
+
+async function obtenerUserIdRapido(): Promise<string> {
+  const { data } = await clienteSupabase.auth.getSession();
+  if (data.session?.user?.id) {
+    return data.session.user.id;
+  }
+  return obtenerUsuarioAutenticadoId();
+}
 
 function esErrorTablaNoDisponible(error: { code?: string; message?: string } | null | undefined): boolean {
   if (!error) return false;
@@ -112,49 +125,60 @@ export async function guardarMensajeCoach(entrada: {
   contenido: string;
   propuesta?: PropuestaCoach | null;
 }): Promise<MensajeCoach> {
-  const userId = await obtenerUsuarioAutenticadoId();
-
-  const { data, error } = await clienteSupabase
-    .from('coach_mensajes')
-    .insert({
-      user_id: userId,
+  const guardarComoLocal = async (): Promise<MensajeCoach> => {
+    const local: MensajeCoach = {
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       rol: entrada.rol,
       contenido: entrada.contenido,
       propuesta: entrada.propuesta ?? null,
-    })
-    .select('id, rol, contenido, propuesta, created_at')
-    .single();
+      createdAt: new Date().toISOString(),
+    };
+    const existentes = await leerMensajesLocales();
+    await guardarMensajesLocales([...existentes, local]);
+    return local;
+  };
 
-  if (error) {
-    if (esErrorTablaNoDisponible(error)) {
-      const local: MensajeCoach = {
-        id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+  try {
+    const userId = await obtenerUserIdRapido();
+
+    const { data, error } = await clienteSupabase
+      .from('coach_mensajes')
+      .insert({
+        user_id: userId,
         rol: entrada.rol,
         contenido: entrada.contenido,
         propuesta: entrada.propuesta ?? null,
-        createdAt: new Date().toISOString(),
-      };
-      const existentes = await leerMensajesLocales();
-      await guardarMensajesLocales([...existentes, local]);
-      return local;
+      })
+      .select('id, rol, contenido, propuesta, created_at')
+      .single();
+
+    if (error) {
+      if (esErrorTablaNoDisponible(error)) {
+        return guardarComoLocal();
+      }
+      console.warn('No pudimos guardar el mensaje en Supabase, guardando local:', error.message);
+      return guardarComoLocal();
     }
 
-    throw new Error(`No pudimos guardar el mensaje del Coach: ${error.message}`);
+    return mapearMensaje(data as FilaMensajeCoach);
+  } catch (error) {
+    console.warn('Error guardando mensaje del Coach, usando almacenamiento local:', error);
+    return guardarComoLocal();
   }
-
-  return mapearMensaje(data as FilaMensajeCoach);
 }
 
 export async function actualizarEstadoPropuestaMensaje(
   mensajeId: string,
   propuestaActualizada: PropuestaCoach
 ): Promise<void> {
-  if (mensajeId.startsWith('local-')) {
-    const existentes = await leerMensajesLocales();
-    const actualizados = existentes.map((m) =>
-      m.id === mensajeId ? { ...m, propuesta: propuestaActualizada } : m
-    );
-    await guardarMensajesLocales(actualizados);
+  if (!esUuidValido(mensajeId)) {
+    if (mensajeId.startsWith('local-')) {
+      const existentes = await leerMensajesLocales();
+      const actualizados = existentes.map((m) =>
+        m.id === mensajeId ? { ...m, propuesta: propuestaActualizada } : m
+      );
+      await guardarMensajesLocales(actualizados);
+    }
     return;
   }
 
@@ -233,14 +257,34 @@ export async function cargarContextoCompletoCoach(): Promise<{
       diaSemana: r.diaSemana,
       nombreDia: obtenerNombreDiaSemana(r.diaSemana),
       notas: r.notas,
-      ejercicios: r.ejercicios.map((e) => ({
-        nombre: e.nombre,
-        series: e.series,
-        repeticiones: e.repeticiones,
-        pesoKg: e.pesoKg,
-        notas: e.notas,
-        tieneDropSets: Boolean(e.seriesDetalle?.some((s) => s.tipo === 'drop_set')),
-      })),
+      ejercicios: r.ejercicios.map((e) => {
+        const tieneDropSets = Boolean(e.seriesDetalle?.some((s) => s.tipo === 'drop_set'));
+        const tienePesosVariables = Boolean(
+          e.seriesDetalle &&
+            e.seriesDetalle.length > 1 &&
+            new Set(e.seriesDetalle.map((s) => `${s.pesoKg}x${s.repeticiones}:${s.tipo}`)).size > 1
+        );
+        return {
+          nombre: e.nombre,
+          series: e.series,
+          repeticiones: e.repeticiones,
+          pesoKg: e.pesoKg,
+          notas: e.notas,
+          tieneDropSets,
+          seriesDetalle:
+            tieneDropSets || tienePesosVariables
+              ? e.seriesDetalle?.map((s) => ({
+                  tipo: s.tipo,
+                  pesoKg: s.pesoKg,
+                  repeticiones: s.repeticiones,
+                  bajadasDrop: s.bajadasDrop?.map((b) => ({
+                    pesoKg: b.pesoKg,
+                    repeticiones: b.repeticiones,
+                  })),
+                }))
+              : undefined,
+        };
+      }),
     })),
     planSemanalRunning: rutinasRunning.map((r) => ({
       diaSemana: r.diaSemana,
@@ -312,12 +356,23 @@ async function extraerMensajeErrorEdge(error: unknown, data?: RespuestaEdgeChat 
 
   if (error instanceof Error) {
     if (error.message.includes('Failed to send a request')) {
-      return 'No pudimos conectar con el Coach IA. Verifica tu conexion y que la Edge Function "ai-coach" este desplegada en Supabase.';
+      return 'No pudimos conectar con el Coach IA por un corte momentáneo de red. Tocá "Reintentar" para volver a enviarlo.';
     }
     return error.message;
   }
 
   return 'Hubo un problema al consultar al Coach IA.';
+}
+
+function esErrorRedTransitorio(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const msg = error.message.toLowerCase();
+  return (
+    msg.includes('failed to send a request') ||
+    msg.includes('network request failed') ||
+    msg.includes('fetch failed') ||
+    msg.includes('timeout')
+  );
 }
 
 export async function enviarMensajeAlCoach(
@@ -327,19 +382,34 @@ export async function enviarMensajeAlCoach(
 ): Promise<RespuestaCoachIA> {
   const contexto = contextoPrecalculado ?? (await cargarContextoCompletoCoach()).payloadContexto;
 
-  const historial = historialPrevio.slice(-12).map((item) => ({
-    rol: item.rol,
-    contenido: item.contenido,
-  }));
+  const historial = historialPrevio
+    .filter((item) => !item.id.startsWith('error-'))
+    .slice(-12)
+    .map((item) => ({
+      rol: item.rol,
+      contenido: item.contenido,
+    }));
 
-  const { data, error } = await clienteSupabase.functions.invoke<RespuestaEdgeChat>('ai-coach', {
-    body: {
-      action: 'chat',
-      mensaje,
-      historial,
-      contexto,
-    },
-  });
+  const invocar = async () =>
+    clienteSupabase.functions.invoke<RespuestaEdgeChat>('ai-coach', {
+      body: {
+        action: 'chat',
+        mensaje,
+        historial,
+        contexto,
+      },
+    });
+
+  let { data, error } = await invocar();
+
+  // Reintento automático ante corte momentáneo de red o reconexión móvil en Android
+  if (error && esErrorRedTransitorio(error)) {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    await clienteSupabase.auth.getSession().catch(() => {});
+    const segundoIntento = await invocar();
+    data = segundoIntento.data;
+    error = segundoIntento.error;
+  }
 
   if (error || !data?.ok || !data.data) {
     const mensajeError = await extraerMensajeErrorEdge(error, data);

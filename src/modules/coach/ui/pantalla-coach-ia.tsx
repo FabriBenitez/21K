@@ -196,7 +196,7 @@ export function PantallaCoachIA() {
           propuesta: respuestaIA.propuesta,
         }).catch(
           (): MensajeCoach => ({
-            id: `temp-ai-${Date.now()}`,
+            id: `local-ai-${Date.now()}`,
             rol: 'assistant',
             contenido: respuestaIA.respuesta,
             propuesta: respuestaIA.propuesta,
@@ -221,6 +221,7 @@ export function PantallaCoachIA() {
             id: `error-${Date.now()}`,
             rol: 'assistant',
             contenido: `⚠️ ${mensajeError}`,
+            promptReintento: contenido,
             createdAt: new Date().toISOString(),
           },
         ]);
@@ -250,11 +251,14 @@ export function PantallaCoachIA() {
         estado: estadoFinal,
       };
 
-      await actualizarEstadoPropuestaMensaje(mensajeId, propuestaActualizada);
-
       setMensajes((prev) =>
         prev.map((m) => (m.id === mensajeId ? { ...m, propuesta: propuestaActualizada } : m))
       );
+
+      // Persistir estado de la tarjeta en segundo plano sin bloquear la confirmación del cambio aplicado
+      await actualizarEstadoPropuestaMensaje(mensajeId, propuestaActualizada).catch((err) => {
+        console.warn('No se pudo actualizar estado de propuesta en historial:', err);
+      });
 
       await recargarContexto().catch(() => {});
       Alert.alert('¡Cambio aplicado!', mensajeConfirmacion);
@@ -495,6 +499,19 @@ export function PantallaCoachIA() {
                         onAplicar={() => void manejarAplicarPropuesta(msg.id, msg.propuesta!)}
                         onDescartar={() => void manejarDescartarPropuesta(msg.id, msg.propuesta!)}
                       />
+                    ) : null}
+
+                    {!esUsuario && msg.promptReintento && !enviando ? (
+                      <Pressable
+                        style={estilos.botonReintentarMensaje}
+                        onPress={() => {
+                          const textoAReintentar = msg.promptReintento!;
+                          setMensajes((prev) => prev.filter((item) => item.id !== msg.id));
+                          void enviar(textoAReintentar);
+                        }}>
+                        <RefreshCw color={coloresBase.acentoNeon} size={13} />
+                        <Text style={estilos.textoReintentarMensaje}>Reintentar</Text>
+                      </Pressable>
                     ) : null}
                   </View>
 
@@ -879,5 +896,23 @@ const estilos = StyleSheet.create({
   },
   botonEnviarDeshabilitado: {
     opacity: 0.4,
+  },
+  botonReintentarMensaje: {
+    marginTop: 10,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(216,255,62,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(216,255,62,0.4)',
+    borderRadius: radiosBase.pill,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  textoReintentarMensaje: {
+    color: coloresBase.acentoNeon,
+    fontSize: 12,
+    fontWeight: '800',
   },
 });

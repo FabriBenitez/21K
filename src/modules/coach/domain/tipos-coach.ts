@@ -123,6 +123,7 @@ export interface MensajeCoach {
   contenido: string;
   propuesta?: PropuestaCoach | null;
   sugerenciasRapidas?: string[];
+  promptReintento?: string;
   createdAt: string;
 }
 
