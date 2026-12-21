@@ -1,9 +1,10 @@
+import { ErrorGemini, generarContenidoGemini, obtenerModelosGemini } from '../_shared/gemini.ts';
+
 // Edge Function: recibe una foto de comida y devuelve la estimacion de Gemini.
 // La API key de Gemini vive solo aca, como secret de Supabase (GEMINI_API_KEY),
 // asi no viaja dentro de la app.
 // Supabase exige un JWT valido por defecto, asi que solo usuarios logueados pueden llamarla.
 
-const MODELO_POR_DEFECTO = 'gemini-3.5-flash';
 const TIPOS_PERMITIDOS = ['image/jpeg', 'image/png', 'image/webp', 'image/heic'];
 const TAMANO_MAXIMO_BASE64 = 8 * 1024 * 1024; // ~6 MB de imagen
 
@@ -79,34 +80,31 @@ Deno.serve(async (req) => {
     return responder({ error: 'Formato de imagen no soportado.' }, 400);
   }
 
-  const modelo = Deno.env.get('GEMINI_MODEL') ?? MODELO_POR_DEFECTO;
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`;
-
-  const respuestaGemini = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: imagenBase64 } }],
+  let datos;
+  try {
+    datos = await generarContenidoGemini(
+      apiKey,
+      {
+        contents: [
+          {
+            parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: imagenBase64 } }],
+          },
+        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseJsonSchema: esquemaRespuesta,
         },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        responseJsonSchema: esquemaRespuesta,
       },
-    }),
-  });
-
-  if (!respuestaGemini.ok) {
-    console.error('Error de Gemini:', respuestaGemini.status, await respuestaGemini.text());
+      obtenerModelosGemini()
+    );
+  } catch (err) {
+    if (err instanceof ErrorGemini) {
+      return responder({ error: err.message }, err.status);
+    }
+    console.error('Error inesperado llamando a Gemini:', err);
     return responder({ error: 'No se pudo analizar la imagen. Probá de nuevo.' }, 502);
   }
 
-  const datos = await respuestaGemini.json();
   const texto = datos?.candidates?.[0]?.content?.parts?.[0]?.text;
 
   try {

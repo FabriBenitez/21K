@@ -1,5 +1,7 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
+import { ErrorGemini, generarContenidoGemini, obtenerModelosGemini } from '../_shared/gemini.ts';
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -25,8 +27,7 @@ function getGeminiConfig() {
       'Falta configurar el secreto GEMINI_API_KEY en Supabase Edge Functions (supabase secrets set GEMINI_API_KEY=...).'
     );
   }
-  const model = Deno.env.get('GEMINI_MODEL')?.trim() || DEFAULT_GEMINI_MODEL;
-  return { apiKey, model };
+  return { apiKey, modelos: obtenerModelosGemini(DEFAULT_GEMINI_MODEL) };
 }
 
 async function verificarUsuario(req: Request): Promise<string> {
@@ -58,25 +59,8 @@ async function verificarUsuario(req: Request): Promise<string> {
 }
 
 async function llamarGeminiJson(payload: Record<string, unknown>) {
-  const { apiKey, model } = getGeminiConfig();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    console.error('Error de Gemini API:', response.status, errorText);
-    throw new Error(`Error al consultar Gemini (${response.status}): verifica tu API Key o cuota.`);
-  }
-
-  const data = await response.json();
+  const { apiKey, modelos } = getGeminiConfig();
+  const data = await generarContenidoGemini(apiKey, payload, modelos);
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
 
   if (!text || typeof text !== 'string') {
@@ -446,7 +430,12 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Accion no soportada. Usa "analyze_food" o "chat".' }, 400);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Error inesperado en el servicio de IA.';
-    const status = message.includes('Sesion invalida') || message.includes('autenticacion') ? 401 : 500;
+    const status =
+      error instanceof ErrorGemini
+        ? error.status
+        : message.includes('Sesion invalida') || message.includes('autenticacion')
+          ? 401
+          : 500;
     console.error('Error en Edge Function ai-coach:', message);
     return jsonResponse({ ok: false, error: message }, status);
   }
