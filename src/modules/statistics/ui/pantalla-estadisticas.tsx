@@ -177,10 +177,15 @@ export function PantallaEstadisticas() {
     try {
       const hoy = obtenerFechaIsoActual();
       const fechaDesde = obtenerFechaIsoHaceDias(84);
-      const entrenamientos = await listarEntrenamientosDominioPorRango(fechaDesde, hoy);
-      const foodLogs = await getFoodLogsByDateRange(fechaDesde, hoy);
-
-      const [objetivo] = await Promise.all([obtenerObjetivo21k()]);
+      // Las comidas se cargan aparte: si fallan, las estadisticas de entrenamiento se muestran igual.
+      const [entrenamientos, objetivo, foodLogs] = await Promise.all([
+        listarEntrenamientosDominioPorRango(fechaDesde, hoy),
+        obtenerObjetivo21k(),
+        getFoodLogsByDateRange(fechaDesde, hoy).catch((error: unknown) => {
+          console.warn('No se pudieron cargar las comidas para estadisticas:', error);
+          return [];
+        }),
+      ]);
 
       const kilometrosSemanales = calcularKmTotales(entrenamientos);
       const ritmoPromedio = calcularRitmoPromedioSemana(entrenamientos);
@@ -223,7 +228,8 @@ export function PantallaEstadisticas() {
         caloriasHoy,
         caloriasSemana,
       });
-    } catch {
+    } catch (error) {
+      console.warn('No se pudieron cargar las estadisticas:', error);
       setResumen(resumenInicial);
     }
   }, []);

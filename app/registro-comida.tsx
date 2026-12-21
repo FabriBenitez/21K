@@ -38,12 +38,11 @@ export default function RutaRegistroComida() {
     });
 
     if (!result.canceled && result.assets[0].base64) {
-      const uri = result.assets[0].uri;
-      const base64 = result.assets[0].base64;
-      
-      // Determine mimetype (usually jpeg for camera)
-      let mimeType = 'image/jpeg';
-      if (uri.endsWith('.png')) mimeType = 'image/png';
+      const { uri, base64 } = result.assets[0];
+
+      // La camara casi siempre devuelve JPEG; se usa el tipo que informa el picker si existe.
+      let mimeType = result.assets[0].mimeType ?? 'image/jpeg';
+      if (!result.assets[0].mimeType && uri.endsWith('.png')) mimeType = 'image/png';
       
       setImageUri(uri);
       setResultado(null);
