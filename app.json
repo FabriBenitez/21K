@@ -18,7 +18,10 @@
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
-      "package": "com.fabri.app21k"
+      "package": "com.fabri.app21k",
+      "runtimeVersion": {
+        "policy": "appVersion"
+      }
     },
     "web": {
       "output": "static",
@@ -50,6 +53,9 @@
         "projectId": "6235de7c-3706-4070-b5b9-34731f2a0ce8"
       }
     },
-    "owner": "fabribenitez"
+    "owner": "fabribenitez",
+    "updates": {
+      "url": "https://u.expo.dev/6235de7c-3706-4070-b5b9-34731f2a0ce8"
+    }
   }
 }
