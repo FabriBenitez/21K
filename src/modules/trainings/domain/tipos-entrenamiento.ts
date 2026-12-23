@@ -26,6 +26,7 @@ export interface EjercicioGimnasio {
   series: number;
   repeticiones: number;
   pesoKg: number;
+  seriesDetalle?: SerieGym[];
 }
 
 export interface EntrenamientoRunning extends BaseEntrenamiento {

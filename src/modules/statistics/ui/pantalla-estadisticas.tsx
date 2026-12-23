@@ -24,6 +24,7 @@ import {
   type MaximoPesoEjercicio,
   type ProgresoPesoEjercicio,
 } from '@/src/modules/trainings/domain/metricas-entrenamiento';
+import { AvisoErrorCarga } from '@/src/shared/ui/aviso-error-carga';
 import { ContenedorPantalla } from '@/src/shared/ui/contenedor-pantalla';
 import { obtenerFechaIsoActual, obtenerFechaIsoHaceDias } from '@/src/shared/utils/fechas';
 import { coloresBase, espaciadoBase, radiosBase, sombrasNeon } from '@/src/shared/theme/tokens-ui';
@@ -172,6 +173,7 @@ export function PantallaEstadisticas() {
   const anchoGrafico = Math.min(esPantallaCompacta ? 270 : 300, anchoPantalla - espaciadoBase.lg * 4);
 
   const [resumen, setResumen] = useState<ResumenEstadisticas>(resumenInicial);
+  const [errorCarga, setErrorCarga] = useState(false);
 
   const cargarEstadisticas = useCallback(async () => {
     try {
@@ -203,7 +205,7 @@ export function PantallaEstadisticas() {
         ? Math.min((fondoMasLargo / distanciaObjetivoKm) * 100, 100)
         : 0;
 
-      const inicioSemana = obtenerFechaIsoHaceDias(7);
+      const inicioSemana = obtenerFechaIsoHaceDias(6);
       const caloriasSemana = foodLogs
         .filter(log => log.fecha >= inicioSemana)
         .reduce((sum, log) => sum + log.calorias_estimadas, 0);
@@ -228,9 +230,11 @@ export function PantallaEstadisticas() {
         caloriasHoy,
         caloriasSemana,
       });
+      setErrorCarga(false);
     } catch (error) {
       console.warn('No se pudieron cargar las estadisticas:', error);
-      setResumen(resumenInicial);
+      // Se conservan los ultimos datos: mostrar todo en cero parecia que se habian perdido.
+      setErrorCarga(true);
     }
   }, []);
 
@@ -260,6 +264,8 @@ export function PantallaEstadisticas() {
           <CalendarDays color={coloresBase.textoPrincipalOscuro} size={26} strokeWidth={2.4} />
         </Pressable>
       </View>
+
+      {errorCarga ? <AvisoErrorCarga onReintentar={() => void cargarEstadisticas()} /> : null}
 
       <View style={estilos.tarjetaObjetivo}>
         <View style={[estilos.filaObjetivo, esPantallaCompacta ? estilos.filaObjetivoCompacta : null]}>

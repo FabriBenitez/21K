@@ -5,7 +5,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/logo-21k-square.png",
-    "scheme": "21k",
+    "scheme": "app21k",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {

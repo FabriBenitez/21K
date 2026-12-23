@@ -15,39 +15,28 @@ export function TemporizadorDescansoGym({
   activo,
   onCerrar,
 }: PropiedadesTemporizadorDescansoGym) {
+  // Se guarda la hora de fin en vez de contar ticks: con el celular bloqueado los ticks se frenan.
+  // La pantalla monta un temporizador nuevo (prop key) cada vez que se completa una serie.
+  const [finMs, setFinMs] = useState(() => Date.now() + tiempoInicialSegundos * 1000);
   const [segundosRestantes, setSegundosRestantes] = useState(tiempoInicialSegundos);
   const [pausado, setPausado] = useState(false);
-
-  useEffect(() => {
-    if (activo) {
-      setSegundosRestantes(tiempoInicialSegundos);
-      setPausado(false);
-    }
-  }, [activo, tiempoInicialSegundos]);
 
   useEffect(() => {
     if (!activo || pausado) {
       return;
     }
 
-    if (segundosRestantes <= 0) {
-      Vibration.vibrate([0, 150, 100, 150]);
-      return;
-    }
-
     const timer = setInterval(() => {
-      setSegundosRestantes((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          Vibration.vibrate([0, 200, 100, 200]);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+      const restantes = Math.max(Math.ceil((finMs - Date.now()) / 1000), 0);
+      setSegundosRestantes(restantes);
+      if (restantes === 0) {
+        clearInterval(timer);
+        Vibration.vibrate([0, 200, 100, 200]);
+      }
+    }, 250);
 
     return () => clearInterval(timer);
-  }, [activo, pausado, segundosRestantes]);
+  }, [activo, finMs, pausado]);
 
   if (!activo) {
     return null;
@@ -59,7 +48,16 @@ export function TemporizadorDescansoGym({
   const terminado = segundosRestantes === 0;
 
   const agregarSegundos = (extra: number) => {
-    setSegundosRestantes((prev) => Math.max(prev + extra, 0));
+    const nuevos = Math.max(segundosRestantes + extra, 0);
+    setSegundosRestantes(nuevos);
+    setFinMs(Date.now() + nuevos * 1000);
+  };
+
+  const alternarPausa = () => {
+    if (pausado) {
+      setFinMs(Date.now() + segundosRestantes * 1000);
+    }
+    setPausado(!pausado);
   };
 
   return (
@@ -84,7 +82,7 @@ export function TemporizadorDescansoGym({
           {!terminado && (
             <Pressable
               style={[estilos.botonCircular, pausado ? estilos.botonPausado : null]}
-              onPress={() => setPausado(!pausado)}>
+              onPress={alternarPausa}>
               {pausado ? (
                 <Play color={coloresBase.fondoOscuro} size={14} fill={coloresBase.fondoOscuro} />
               ) : (

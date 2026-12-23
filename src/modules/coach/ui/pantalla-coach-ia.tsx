@@ -152,7 +152,7 @@ export function PantallaCoachIA() {
   }, [desplazarAlFinal]);
 
   const enviar = useCallback(
-    async (textoAEnviar?: string) => {
+    async (textoAEnviar?: string, esReintento = false) => {
       const contenido = (textoAEnviar ?? textoInput).trim();
       if (!contenido || enviando) {
         return;
@@ -170,13 +170,22 @@ export function PantallaCoachIA() {
         createdAt: new Date().toISOString(),
       };
 
-      const historialParaEnviar = [...mensajes];
-      setMensajes((prev) => [...prev, mensajeUsuarioTemporal]);
+      // Al reintentar, la pregunta ya esta en el chat y guardada: no se agrega de nuevo.
+      const indicePrevio = esReintento
+        ? mensajes.findLastIndex((m) => m.rol === 'user' && m.contenido === contenido)
+        : -1;
+      const yaEstaEnChat = indicePrevio >= 0;
+      const historialParaEnviar = mensajes.filter((_, indice) => indice !== indicePrevio);
+      if (!yaEstaEnChat) {
+        setMensajes((prev) => [...prev, mensajeUsuarioTemporal]);
+      }
       desplazarAlFinal();
 
       try {
         const [mensajeGuardadoUsuario, contextoActualizado] = await Promise.all([
-          guardarMensajeCoach({ rol: 'user', contenido }).catch(() => mensajeUsuarioTemporal),
+          yaEstaEnChat
+            ? Promise.resolve(mensajeUsuarioTemporal)
+            : guardarMensajeCoach({ rol: 'user', contenido }).catch(() => mensajeUsuarioTemporal),
           recargarContexto().catch(() => contextoPayload),
         ]);
 
@@ -507,7 +516,7 @@ export function PantallaCoachIA() {
                         onPress={() => {
                           const textoAReintentar = msg.promptReintento!;
                           setMensajes((prev) => prev.filter((item) => item.id !== msg.id));
-                          void enviar(textoAReintentar);
+                          void enviar(textoAReintentar, true);
                         }}>
                         <RefreshCw color={coloresBase.acentoNeon} size={13} />
                         <Text style={estilos.textoReintentarMensaje}>Reintentar</Text>

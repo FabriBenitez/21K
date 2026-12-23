@@ -27,6 +27,7 @@ import {
   formatearRitmo,
   obtenerFondoMasLargo,
 } from '@/src/modules/trainings/domain/metricas-entrenamiento';
+import { AvisoErrorCarga } from '@/src/shared/ui/aviso-error-carga';
 import { ContenedorPantalla } from '@/src/shared/ui/contenedor-pantalla';
 import { obtenerDiaSemanaActual, obtenerNombreDiaSemana } from '@/src/shared/utils/dias-semana';
 import {
@@ -99,6 +100,13 @@ function describirUltimoEntrenamiento(registro: RegistroEntrenamiento | null): s
 
   const tipo = registro.tipo === 'running' ? 'Running' : 'Gym';
   return `${tipo} - ${registro.fechaSesion} - ${registro.descripcion}`;
+}
+
+function describirDiasRestantes(diasRestantes: number): string {
+  if (diasRestantes < 0) {
+    return 'Esta carrera ya paso. Carga tu proximo objetivo en Perfil.';
+  }
+  return diasRestantes === 0 ? 'Hoy es tu carrera!' : `${diasRestantes} dias restantes para tu carrera.`;
 }
 
 function formatearDistanciaRutina(distanciaKm?: number): string | null {
@@ -183,7 +191,10 @@ function describirRutinaRunningHoy(
 export function PantallaDashboard() {
   const { width } = useWindowDimensions();
   const esPantallaCompacta = width < 390;
+  // El titulo y los botones no entran en una misma fila en un celular: el titulo se cortaba a mitad de palabra.
+  const encabezadoApilado = width < 480;
   const [cargando, setCargando] = useState(true);
+  const [errorCarga, setErrorCarga] = useState(false);
   const [resumen, setResumen] = useState<ResumenDashboard>(resumenInicial);
   const diaSemanaActual = obtenerDiaSemanaActual();
   const nombreDiaActual = obtenerNombreDiaSemana(diaSemanaActual);
@@ -259,9 +270,10 @@ export function PantallaDashboard() {
         rutinaRunningHoy,
         ajusteHoy,
       });
+      setErrorCarga(false);
     } catch (error) {
-      const mensaje = error instanceof Error ? error.message : 'No se pudo cargar la pantalla de estadisticas.';
-      setResumen((actual) => ({ ...actual, fraseMotivacional: mensaje }));
+      console.warn('No se pudo cargar el inicio:', error);
+      setErrorCarga(true);
     } finally {
       setCargando(false);
     }
@@ -275,7 +287,7 @@ export function PantallaDashboard() {
 
   return (
     <ContenedorPantalla modo="oscuro" desplazable estiloContenido={estilos.contenido}>
-      <View style={[estilos.encabezado, esPantallaCompacta ? estilos.encabezadoCompacto : null]}>
+      <View style={[estilos.encabezado, encabezadoApilado ? estilos.encabezadoCompacto : null]}>
         <View style={estilos.bloqueTitulos}>
           <Text style={[estilos.saludo, esPantallaCompacta ? estilos.saludoCompacto : null]}>Estadisticas semanales</Text>
           <Text style={[estilos.subtitulo, esPantallaCompacta ? estilos.subtituloCompacto : null]}>
@@ -293,6 +305,8 @@ export function PantallaDashboard() {
         </View>
       </View>
 
+      {errorCarga ? <AvisoErrorCarga onReintentar={() => void cargarDashboard()} /> : null}
+
       <View style={estilos.tarjetaMeta}>
         <View style={estilos.filaMeta}>
           <Target color={coloresBase.fondoOscuro} size={22} />
@@ -303,7 +317,7 @@ export function PantallaDashboard() {
         </Text>
         <Text style={estilos.detalleMeta}>
           {resumen.objetivoFecha
-            ? `${resumen.diasRestantes ?? 0} dias restantes para tu carrera.`
+            ? describirDiasRestantes(resumen.diasRestantes ?? 0)
             : 'Configuralo en Perfil para activar el contador.'}
         </Text>
       </View>

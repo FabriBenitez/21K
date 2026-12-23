@@ -1,7 +1,7 @@
 import * as ImagePicker from 'expo-image-picker';
 import { router } from 'expo-router';
 import { Camera, Check, Sparkles, Utensils, X } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, Text, View, TextInput } from 'react-native';
 
 import { addFoodLog } from '@/src/modules/nutrition/data/food.api';
@@ -9,11 +9,32 @@ import { estimarCalorias, type CalorieEstimation } from '@/src/modules/nutrition
 import { coloresBase, espaciadoBase, radiosBase, sombrasNeon } from '@/src/shared/theme/tokens-ui';
 import { ContenedorPantalla } from '@/src/shared/ui/contenedor-pantalla';
 
+const MAXIMO_POR_CAMPO = 20000;
+
+function limpiarNumero(texto: string): string {
+  return texto.replace(/[^0-9.,]/g, '');
+}
+
+/** Convierte lo que se escribe en el teclado: "450,5" es 451 y "1.200" es 1200. */
+function convertirAEntero(texto: string): number {
+  const limpio = texto.trim();
+  if (/^\d{1,3}([.,]\d{3})+$/.test(limpio)) {
+    return Number(limpio.replace(/[.,]/g, ''));
+  }
+
+  const numero = Number.parseFloat(limpio.replace(',', '.'));
+  return Number.isFinite(numero) ? Math.round(numero) : 0;
+}
+
 export default function RutaRegistroComida() {
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [resultado, setResultado] = useState<CalorieEstimation | null>(null);
+
+  const [cargaManual, setCargaManual] = useState(false);
+  // Si se saca otra foto mientras se analiza la anterior, solo vale la respuesta de la ultima.
+  const numeroAnalisisRef = useRef(0);
 
   // Estados editables por si la IA se equivoca
   const [descripcionManual, setDescripcionManual] = useState('');
@@ -46,42 +67,71 @@ export default function RutaRegistroComida() {
       
       setImageUri(uri);
       setResultado(null);
+      setCargaManual(false);
       analizarImagen(base64, mimeType);
     }
   };
 
+  const abrirCargaManual = () => {
+    setResultado(null);
+    setDescripcionManual('');
+    setCaloriasManual('');
+    setCarbohidratosManual('');
+    setProteinasManual('');
+    setCargaManual(true);
+  };
+
   const analizarImagen = async (base64: string, mimeType: string) => {
+    const numeroAnalisis = ++numeroAnalisisRef.current;
     setIsAnalyzing(true);
     try {
       const res = await estimarCalorias(base64, mimeType);
+      if (numeroAnalisis !== numeroAnalisisRef.current) return;
+
+      if (res.comida.trim().toLowerCase().startsWith('no es comida')) {
+        abrirCargaManual();
+        Alert.alert('No vemos comida en la foto', 'Probá con otra foto o cargá los datos a mano.');
+        return;
+      }
+
       setResultado(res);
       setDescripcionManual(res.comida);
       setCaloriasManual(res.calorias.toString());
       setCarbohidratosManual(res.carbohidratos.toString());
       setProteinasManual(res.proteinas.toString());
     } catch (error: any) {
-      Alert.alert('Error', error.message || 'No se pudo analizar la imagen.');
+      if (numeroAnalisis !== numeroAnalisisRef.current) return;
+      abrirCargaManual();
+      Alert.alert(
+        'No pudimos analizar la foto',
+        `${error.message || 'La IA no respondió.'} Mientras tanto podés cargar los datos a mano.`
+      );
     } finally {
-      setIsAnalyzing(false);
+      if (numeroAnalisis === numeroAnalisisRef.current) {
+        setIsAnalyzing(false);
+      }
     }
   };
 
   const guardarComida = async () => {
     const descLimpia = descripcionManual.trim();
     const calLimpia = caloriasManual.trim();
-    const carbsLimpia = carbohidratosManual.trim();
-    const protLimpia = proteinasManual.trim();
 
     if (!descLimpia || !calLimpia) {
       Alert.alert('Datos incompletos', 'Asegúrate de ingresar un nombre y calorías válidas.');
       return;
     }
 
-    const caloriasParseadas = parseInt(calLimpia, 10);
-    const carbsParseados = parseInt(carbsLimpia, 10) || 0;
-    const protParseadas = parseInt(protLimpia, 10) || 0;
+    const caloriasParseadas = convertirAEntero(calLimpia);
+    const carbsParseados = convertirAEntero(carbohidratosManual);
+    const protParseadas = convertirAEntero(proteinasManual);
 
-    if (isNaN(caloriasParseadas) || caloriasParseadas <= 0) {
+    if (Math.max(caloriasParseadas, carbsParseados, protParseadas) > MAXIMO_POR_CAMPO) {
+      Alert.alert('Valor demasiado alto', 'Revisá las calorías y los macros: hay un número demasiado grande.');
+      return;
+    }
+
+    if (caloriasParseadas <= 0) {
       Alert.alert('Formato inválido', 'Las calorías deben ser un número entero mayor a 0 (ej: 500).');
       return;
     }
@@ -128,6 +178,12 @@ export default function RutaRegistroComida() {
         </View>
       )}
 
+      {!imageUri && !cargaManual ? (
+        <Pressable style={estilos.botonCargaManual} onPress={abrirCargaManual}>
+          <Text style={estilos.textoReintentar}>Cargar a mano, sin foto</Text>
+        </Pressable>
+      ) : null}
+
       {isAnalyzing && (
         <View style={estilos.contenedorAnalizando}>
           <ActivityIndicator color={coloresBase.acentoNeon} size="large" />
@@ -135,27 +191,27 @@ export default function RutaRegistroComida() {
         </View>
       )}
 
-      {resultado && !isAnalyzing && (
+      {(resultado || cargaManual) && !isAnalyzing && (
         <View style={estilos.tarjetaResultado}>
           <View style={estilos.encabezadoResultado}>
             <Utensils color={coloresBase.acentoNeon} size={24} />
-            <Text style={estilos.tituloResultado}>Resultado IA</Text>
+            <Text style={estilos.tituloResultado}>{resultado ? 'Resultado IA' : 'Cargar a mano'}</Text>
           </View>
 
-          {resultado.notaCoach ? (
+          {resultado?.notaCoach ? (
             <View style={estilos.cajaNotaCoach}>
               <Sparkles color={coloresBase.acentoNeon} size={16} />
               <Text style={estilos.textoNotaCoach}>{resultado.notaCoach}</Text>
             </View>
           ) : null}
 
-          {resultado.ingredientes && resultado.ingredientes.length > 0 ? (
+          {resultado?.ingredientes && resultado.ingredientes.length > 0 ? (
             <Text style={estilos.textoIngredientes}>
               Detectado: {resultado.ingredientes.join(', ')}
             </Text>
           ) : null}
           
-          <Text style={estilos.labelInput}>Comida detectada</Text>
+          <Text style={estilos.labelInput}>{resultado ? 'Comida detectada' : 'Comida'}</Text>
           <TextInput
             style={estilos.input}
             value={descripcionManual}
@@ -167,7 +223,7 @@ export default function RutaRegistroComida() {
           <TextInput
             style={estilos.input}
             value={caloriasManual}
-            onChangeText={setCaloriasManual}
+            onChangeText={(valor) => setCaloriasManual(limpiarNumero(valor))}
             keyboardType="numeric"
             placeholderTextColor={coloresBase.textoSecundarioOscuro}
           />
@@ -178,7 +234,7 @@ export default function RutaRegistroComida() {
               <TextInput
                 style={estilos.input}
                 value={carbohidratosManual}
-                onChangeText={setCarbohidratosManual}
+                onChangeText={(valor) => setCarbohidratosManual(limpiarNumero(valor))}
                 keyboardType="numeric"
                 placeholderTextColor={coloresBase.textoSecundarioOscuro}
               />
@@ -188,7 +244,7 @@ export default function RutaRegistroComida() {
               <TextInput
                 style={estilos.input}
                 value={proteinasManual}
-                onChangeText={setProteinasManual}
+                onChangeText={(valor) => setProteinasManual(limpiarNumero(valor))}
                 keyboardType="numeric"
                 placeholderTextColor={coloresBase.textoSecundarioOscuro}
               />
@@ -210,19 +266,21 @@ export default function RutaRegistroComida() {
             </Text>
           </Pressable>
 
-          <Pressable
-            style={estilos.botonConsultarCoach}
-            onPress={() =>
-              router.push({
-                pathname: '/coach-ia',
-                params: {
-                  promptInicial: `Analice esta comida: ${descripcionManual || resultado.comida} (${caloriasManual || resultado.calorias} kcal, ${carbohidratosManual || resultado.carbohidratos}g carbos, ${proteinasManual || resultado.proteinas}g proteina). Como la ves para mi entrenamiento de hoy o que podria reemplazar?`,
-                },
-              })
-            }>
-            <Sparkles color={coloresBase.acentoNeon} size={16} />
-            <Text style={estilos.textoConsultarCoach}>Preguntar reemplazos al Coach IA</Text>
-          </Pressable>
+          {resultado ? (
+            <Pressable
+              style={estilos.botonConsultarCoach}
+              onPress={() =>
+                router.push({
+                  pathname: '/coach-ia',
+                  params: {
+                    promptInicial: `Analice esta comida: ${descripcionManual || resultado.comida} (${caloriasManual || resultado.calorias} kcal, ${carbohidratosManual || resultado.carbohidratos}g carbos, ${proteinasManual || resultado.proteinas}g proteina). Como la ves para mi entrenamiento de hoy o que podria reemplazar?`,
+                  },
+                })
+              }>
+              <Sparkles color={coloresBase.acentoNeon} size={16} />
+              <Text style={estilos.textoConsultarCoach}>Preguntar reemplazos al Coach IA</Text>
+            </Pressable>
+          ) : null}
         </View>
       )}
     </ContenedorPantalla>
@@ -299,6 +357,16 @@ const estilos = StyleSheet.create({
     borderRadius: 24,
     borderWidth: 2,
     borderColor: '#2B3040',
+  },
+  botonCargaManual: {
+    alignSelf: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    marginTop: espaciadoBase.md,
+    borderRadius: radiosBase.pill,
+    backgroundColor: '#1E2330',
+    borderWidth: 1,
+    borderColor: '#2D3448',
   },
   botonReintentar: {
     paddingVertical: 12,
