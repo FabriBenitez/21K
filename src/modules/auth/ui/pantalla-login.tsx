@@ -39,6 +39,13 @@ export function PantallaLogin() {
     router.replace(rutasApp.tabs.raiz);
   };
 
+  const continuarConGoogle = async () => {
+    const resultado = await iniciarSesionGoogle();
+    if (!resultado.ok) {
+      Alert.alert('No pudimos entrar con Google', resultado.mensaje ?? 'Intentalo nuevamente.');
+    }
+  };
+
   return (
     <ContenedorPantalla modo="oscuro" desplazable estiloContenido={estilos.contenido}>
       <View style={estilos.iconoMarca}>
@@ -87,10 +94,12 @@ export function PantallaLogin() {
       <SeparadorSocial texto="O CONTINUAR CON" />
 
       <View style={estilos.redes}>
-        <Pressable style={estilos.botonRed} onPress={iniciarSesionGoogle}>
+        <Pressable style={estilos.botonRed} onPress={continuarConGoogle}>
           <Text style={estilos.textoRed}>Google</Text>
         </Pressable>
-        <Pressable style={estilos.botonRed}>
+        <Pressable
+          style={estilos.botonRed}
+          onPress={() => Alert.alert('Proximamente', 'El ingreso con Apple todavia no esta disponible.')}>
           <Text style={estilos.textoRed}>Apple</Text>
         </Pressable>
       </View>

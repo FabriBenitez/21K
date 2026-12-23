@@ -37,6 +37,7 @@ const contextosFrase: { valor: ContextoFrase; etiqueta: string }[] = [
 interface EstadoPerfil {
   fechaObjetivo: string;
   distanciaObjetivo: string;
+  distanciaMetaKm: number;
   ritmoObjetivo: string;
   kmAcumulados: number;
   ritmoPromedio: string;
@@ -48,6 +49,7 @@ interface EstadoPerfil {
 const estadoInicial: EstadoPerfil = {
   fechaObjetivo: '',
   distanciaObjetivo: '21.1',
+  distanciaMetaKm: 21.1,
   ritmoObjetivo: '',
   kmAcumulados: 0,
   ritmoPromedio: '-',
@@ -61,18 +63,14 @@ function convertirRitmoTextoASegundos(ritmoTexto: string): number | undefined {
     return undefined;
   }
 
-  const partes = limpio.split(':');
-  if (partes.length !== 2) {
+  // Acepta 5:20, 5.20 y 5,20: el teclado del celular no siempre tiene los dos puntos a mano.
+  const partes = /^(\d{1,2})[:.,]([0-5]\d)$/.exec(limpio);
+  if (!partes) {
     return undefined;
   }
 
-  const minutos = Number.parseInt(partes[0] ?? '', 10);
-  const segundos = Number.parseInt(partes[1] ?? '', 10);
-  if (!Number.isFinite(minutos) || !Number.isFinite(segundos)) {
-    return undefined;
-  }
-
-  return minutos * 60 + segundos;
+  const ritmoSegKm = Number(partes[1]) * 60 + Number(partes[2]);
+  return ritmoSegKm > 0 ? ritmoSegKm : undefined;
 }
 
 function convertirRitmoSegundosATexto(ritmoSeg?: number): string {
@@ -100,11 +98,21 @@ function convertirTextoADistanciaObjetivo(valor: string): number | null {
   }
 
   const distancia = Number.parseFloat(normalizado);
-  if (!Number.isFinite(distancia) || distancia <= 0) {
+  if (!Number.isFinite(distancia) || distancia <= 0 || distancia >= 1000) {
     return null;
   }
 
   return distancia;
+}
+
+function describirDiasRestantes(diasRestantes?: number): string {
+  if (diasRestantes === undefined) {
+    return '-- dias para tu objetivo';
+  }
+  if (diasRestantes < 0) {
+    return 'Tu carrera ya paso. Elige una nueva fecha.';
+  }
+  return diasRestantes === 0 ? 'Hoy es tu carrera!' : `${diasRestantes} dias para tu objetivo`;
 }
 
 function obtenerFechaObjetivoDesdeEstado(fechaObjetivoIso: string): Date {
@@ -149,6 +157,7 @@ export function PantallaPerfil() {
       setEstado({
         fechaObjetivo: objetivo?.fechaObjetivo ?? '',
         distanciaObjetivo: convertirDistanciaObjetivoATexto(objetivo?.distanciaObjetivoKm),
+        distanciaMetaKm: objetivo?.distanciaObjetivoKm ?? 21.1,
         ritmoObjetivo: convertirRitmoSegundosATexto(objetivo?.ritmoObjetivoSegKm),
         kmAcumulados,
         ritmoPromedio,
@@ -207,12 +216,18 @@ export function PantallaPerfil() {
       return;
     }
 
+    const ritmoObjetivoSegKm = convertirRitmoTextoASegundos(estado.ritmoObjetivo);
+    if (estado.ritmoObjetivo.trim() && !ritmoObjetivoSegKm) {
+      Alert.alert('Ritmo invalido', 'Escribe el ritmo como minutos:segundos, por ejemplo 5:20.');
+      return;
+    }
+
     try {
       setGuardandoObjetivo(true);
       await guardarObjetivo21k({
         fechaObjetivo: estado.fechaObjetivo,
         distanciaObjetivoKm,
-        ritmoObjetivoSegKm: convertirRitmoTextoASegundos(estado.ritmoObjetivo),
+        ritmoObjetivoSegKm,
       });
       Alert.alert('Objetivo guardado', 'Tu meta 21K fue actualizada.');
       await cargarPerfil();
@@ -263,7 +278,9 @@ export function PantallaPerfil() {
       setGuardandoFrase(true);
       await crearFraseMotivacionalPersonalizada({ frase: fraseNueva, contexto: contextoFrase });
       setFraseNueva('');
-      await cargarPerfil();
+      // Solo se recargan las frases, para no pisar un objetivo que se este editando.
+      const frases = await listarFrasesMotivacionalesActivas();
+      setEstado((actual) => ({ ...actual, frases }));
       Alert.alert('Frase guardada', 'Ya esta disponible para aparecer en tu pantalla de estadisticas.');
     } catch (error) {
       const mensaje = error instanceof Error ? error.message : 'No se pudo guardar la frase.';
@@ -274,9 +291,9 @@ export function PantallaPerfil() {
   };
 
   const progresoMeta = useMemo(() => {
-    const valor = (estado.fondoMaximo / 21.1) * 100;
+    const valor = (estado.fondoMaximo / estado.distanciaMetaKm) * 100;
     return Number.isFinite(valor) ? Math.min(Math.max(valor, 0), 100) : 0;
-  }, [estado.fondoMaximo]);
+  }, [estado.distanciaMetaKm, estado.fondoMaximo]);
 
   const inicialNombre = (usuario?.nombreMostrado ?? 'Corredor').charAt(0).toUpperCase() || 'C';
   const nombreMostrado = usuario?.nombreMostrado ?? 'Corredor 21K';
@@ -316,7 +333,7 @@ export function PantallaPerfil() {
           <Text style={estilos.textoRuta}>CAMINO A LA MEDIA MARATON</Text>
         </View>
         <Text style={[estilos.tituloMetaPrincipal, esPantallaCompacta ? estilos.tituloMetaPrincipalCompacto : null]}>
-          {estado.diasRestantes ?? '--'} dias para tu objetivo
+          {describirDiasRestantes(estado.diasRestantes)}
         </Text>
 
         <View style={[estilos.filaProgresoMeta, esPantallaCompacta ? estilos.filaProgresoMetaCompacta : null]}>

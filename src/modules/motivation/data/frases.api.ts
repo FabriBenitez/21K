@@ -34,7 +34,8 @@ export async function listarFrasesMotivacionalesActivas(): Promise<FraseMotivaci
     .from('frases_motivacionales')
     .select('id, frase, contexto, es_predefinida, activa')
     .eq('activa', true)
-    .order('es_predefinida', { ascending: false })
+    // Primero las propias: Perfil muestra solo las primeras y las personalizadas quedaban ocultas.
+    .order('es_predefinida', { ascending: true })
     .order('created_at', { ascending: false });
 
   if (error) {

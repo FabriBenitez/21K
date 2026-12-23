@@ -27,6 +27,7 @@ import {
   listarPlantillasGym,
   listarRutinasGymSemanales,
   obtenerRegistroGym,
+  reiniciarSeriesCompletadas,
 } from '@/src/modules/trainings/data/entrenamientos.api';
 import {
   type EntradaEjercicioGym,
@@ -218,6 +219,7 @@ export function PantallaSesionGym() {
   const [notas, setNotas] = useState('');
   const [ejercicios, setEjercicios] = useState<EjercicioEditableCompleto[]>([crearEjercicioVacio()]);
   const [temporizadorActivo, setTemporizadorActivo] = useState(false);
+  const [numeroDescanso, setNumeroDescanso] = useState(0);
   const [ajusteDiarioActivo, setAjusteDiarioActivo] = useState<AjusteRutinaDiaria | null>(null);
 
   // Plantillas
@@ -341,7 +343,7 @@ export function PantallaSesionGym() {
           setEjercicios(sesion.ejercicios.map(mapearEntradaAEjercicioEditable));
         } else if (ajusteDiario && !ajusteDiario.gymDesactivado && ajusteDiario.gymEjercicios?.length) {
           // Precarga prioritaria de la adaptación puntual de hoy (sin tocar el plan semanal fijo)
-          setEjercicios(ajusteDiario.gymEjercicios.map(mapearEntradaAEjercicioEditable));
+          setEjercicios(reiniciarSeriesCompletadas(ajusteDiario.gymEjercicios).map(mapearEntradaAEjercicioEditable));
           if (ajusteDiario.gymNotas) {
             setNotas(ajusteDiario.gymNotas);
           }
@@ -350,7 +352,7 @@ export function PantallaSesionGym() {
           const diaSemanaParaPrecarga = obtenerDiaSemanaActual(obtenerFechaSesionDesdeIso(fechaParaDia));
           const rutinaDelDia = rutinas.find((r) => r.diaSemana === diaSemanaParaPrecarga);
           if (rutinaDelDia && rutinaDelDia.ejercicios.length > 0) {
-            setEjercicios(rutinaDelDia.ejercicios.map(mapearEntradaAEjercicioEditable));
+            setEjercicios(reiniciarSeriesCompletadas(rutinaDelDia.ejercicios).map(mapearEntradaAEjercicioEditable));
           }
         }
       } catch (error) {
@@ -374,7 +376,7 @@ export function PantallaSesionGym() {
   }, [fechaPrefijada, gymId]);
 
   const aplicarPlantilla = (plantilla: PlantillaGym) => {
-    setEjercicios(plantilla.ejercicios.map(mapearEntradaAEjercicioEditable));
+    setEjercicios(reiniciarSeriesCompletadas(plantilla.ejercicios).map(mapearEntradaAEjercicioEditable));
     Alert.alert('Plantilla cargada', `Se cargó: ${plantilla.nombre}`);
   };
 
@@ -385,7 +387,7 @@ export function PantallaSesionGym() {
       Alert.alert('Sin plan fijo', 'No tenés una rutina fija guardada para este día de la semana.');
       return;
     }
-    setEjercicios(rutinaFija.ejercicios.map(mapearEntradaAEjercicioEditable));
+    setEjercicios(reiniciarSeriesCompletadas(rutinaFija.ejercicios).map(mapearEntradaAEjercicioEditable));
     setNotas(rutinaFija.notas ?? '');
     setAjusteDiarioActivo(null);
   };
@@ -540,6 +542,7 @@ export function PantallaSesionGym() {
     actualizarSerie(ejercicioId, serieId, 'completada', completada);
     if (completada) {
       setTemporizadorActivo(true);
+      setNumeroDescanso((actual) => actual + 1);
     }
   };
 
@@ -945,6 +948,7 @@ export function PantallaSesionGym() {
 
           {/* Temporizador de descanso flotante si se activó */}
           <TemporizadorDescansoGym
+            key={numeroDescanso}
             activo={temporizadorActivo}
             tiempoInicialSegundos={90}
             onCerrar={() => setTemporizadorActivo(false)}

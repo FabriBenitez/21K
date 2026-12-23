@@ -113,6 +113,18 @@ export function contarDiasActivos(entrenamientos: Entrenamiento[]): number {
 }
 
 export function calcularVolumenEjercicio(ejercicio: EjercicioGimnasio): number {
+  // Con detalle por serie se suma lo que realmente se cargo en cada una (y sus bajadas de drop set).
+  if (ejercicio.seriesDetalle && ejercicio.seriesDetalle.length > 0) {
+    return ejercicio.seriesDetalle.reduce((total, serie) => {
+      const bajadas = serie.tipo === 'drop_set' ? serie.bajadasDrop ?? [] : [];
+      return (
+        total +
+        serie.pesoKg * serie.repeticiones +
+        bajadas.reduce((suma, bajada) => suma + bajada.pesoKg * bajada.repeticiones, 0)
+      );
+    }, 0);
+  }
+
   return ejercicio.series * ejercicio.repeticiones * ejercicio.pesoKg;
 }
 
@@ -146,11 +158,18 @@ export function obtenerProgresosPesosGimnasio(
     .filter(esEntrenamientoGimnasio)
     .sort((actual, siguiente) => actual.fecha.localeCompare(siguiente.fecha));
 
+  // Se agrupa sin distinguir mayusculas ni espacios: "Sentadilla" y "sentadilla " son el mismo ejercicio.
   const puntosPorEjercicio = new Map<string, PuntoPesoEjercicio[]>();
+  const nombrePorClave = new Map<string, string>();
 
   entrenamientosGimnasioOrdenados.forEach((entrenamiento) => {
     entrenamiento.ejercicios.forEach((ejercicio) => {
-      const puntosActuales = puntosPorEjercicio.get(ejercicio.nombre) ?? [];
+      const nombreLimpio = ejercicio.nombre.trim();
+      const clave = nombreLimpio.toLowerCase();
+      if (!nombrePorClave.has(clave)) {
+        nombrePorClave.set(clave, nombreLimpio);
+      }
+      const puntosActuales = puntosPorEjercicio.get(clave) ?? [];
       const ultimoPunto = puntosActuales[puntosActuales.length - 1];
 
       // Evitamos duplicar el mismo dia para un ejercicio y nos quedamos con la mayor carga.
@@ -160,12 +179,13 @@ export function obtenerProgresosPesosGimnasio(
         puntosActuales.push({ fecha: entrenamiento.fecha, pesoKg: ejercicio.pesoKg });
       }
 
-      puntosPorEjercicio.set(ejercicio.nombre, puntosActuales);
+      puntosPorEjercicio.set(clave, puntosActuales);
     });
   });
 
   const progresos = Array.from(puntosPorEjercicio.entries())
-    .map(([nombreEjercicio, puntos]) => {
+    .map(([clave, puntos]) => {
+      const nombreEjercicio = nombrePorClave.get(clave) ?? clave;
       const pesoInicialKg = puntos[0]?.pesoKg ?? 0;
       const pesoActualKg = puntos[puntos.length - 1]?.pesoKg ?? 0;
       const diferenciaKg = pesoActualKg - pesoInicialKg;

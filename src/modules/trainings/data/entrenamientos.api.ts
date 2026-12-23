@@ -12,10 +12,11 @@ import {
   type SerieGym,
   type TipoRunning,
 } from '@/src/modules/trainings/domain/tipos-entrenamiento';
+import { calcularVolumenEjercicio } from '@/src/modules/trainings/domain/metricas-entrenamiento';
 import { clienteSupabase } from '@/src/shared/integrations/supabase/cliente-supabase';
 import { obtenerUsuarioAutenticadoId } from '@/src/shared/integrations/supabase/usuario-auth';
 import { esDiaSemana, type DiaSemana } from '@/src/shared/utils/dias-semana';
-import { obtenerFechaIsoActual } from '@/src/shared/utils/fechas';
+import { convertirFechaIsoEnUtc, obtenerFechaIsoActual } from '@/src/shared/utils/fechas';
 
 interface FilaSesionRunning {
   id: string;
@@ -133,6 +134,10 @@ export type RegistroEntrenamiento =
     };
 
 function crearErrorOperacion(mensaje: string, detalle?: string) {
+  if (detalle && /failed to fetch|network request failed|fetch failed/i.test(detalle)) {
+    return new Error(`${mensaje}. Revisa tu conexion a internet e intenta de nuevo.`);
+  }
+
   return new Error(detalle ? `${mensaje}: ${detalle}` : mensaje);
 }
 
@@ -142,9 +147,10 @@ function normalizarNotas(notas?: string | null) {
 }
 
 function validarFechaSesion(fechaSesion: string) {
-  const esValida = /^\d{4}-\d{2}-\d{2}$/.test(fechaSesion);
+  // Ademas del formato, se comprueba que el dia exista (ej: 2026-02-31 no existe).
+  const esValida = /^\d{4}-\d{2}-\d{2}$/.test(fechaSesion) && convertirFechaIsoEnUtc(fechaSesion) !== null;
   if (!esValida) {
-    throw crearErrorOperacion('Fecha invalida', 'Se espera formato YYYY-MM-DD.');
+    throw crearErrorOperacion('Fecha invalida', 'Usa el formato AAAA-MM-DD con un dia que exista.');
   }
 }
 
@@ -206,6 +212,35 @@ export function generarSeriesDetallePorDefecto(series: number, reps: number, pes
   }));
 }
 
+// Mismos limites que las restricciones de la base de datos.
+const MAX_SERIES = 50;
+const MAX_REPETICIONES = 500;
+const MAX_PESO_KG = 1500;
+
+function validarLimitesEjercicio(ejercicio: EntradaEjercicioGym) {
+  const nombre = ejercicio.nombre.trim();
+  const detalle = (ejercicio.seriesDetalle ?? []).flatMap((serie) => [serie, ...(serie.bajadasDrop ?? [])]);
+  const cargas = [{ pesoKg: ejercicio.pesoKg, repeticiones: ejercicio.repeticiones }, ...detalle];
+
+  if (cargas.some((carga) => carga.pesoKg > MAX_PESO_KG)) {
+    throw crearErrorOperacion(`Revisa el peso de ${nombre}: el maximo es ${MAX_PESO_KG} kg.`);
+  }
+  if (cargas.some((carga) => carga.repeticiones > MAX_REPETICIONES)) {
+    throw crearErrorOperacion(`Revisa las repeticiones de ${nombre}: el maximo es ${MAX_REPETICIONES}.`);
+  }
+  if (Math.max(ejercicio.series, ejercicio.seriesDetalle?.length ?? 0) > MAX_SERIES) {
+    throw crearErrorOperacion(`${nombre} tiene demasiadas series: el maximo es ${MAX_SERIES}.`);
+  }
+}
+
+/** Copia los ejercicios con todas las series sin marcar, para arrancar una sesion nueva. */
+export function reiniciarSeriesCompletadas(ejercicios: EntradaEjercicioGym[]): EntradaEjercicioGym[] {
+  return ejercicios.map((ejercicio) => ({
+    ...ejercicio,
+    seriesDetalle: ejercicio.seriesDetalle?.map((serie) => ({ ...serie, completada: false })),
+  }));
+}
+
 function sanitizarEjercicios(ejercicios: EntradaEjercicioGym[]) {
   const ejerciciosValidos = ejercicios
     .map((ejercicio) => {
@@ -234,6 +269,8 @@ function sanitizarEjercicios(ejercicios: EntradaEjercicioGym[]) {
   if (ejerciciosValidos.length === 0) {
     throw crearErrorOperacion('Debes agregar al menos un ejercicio valido.');
   }
+
+  ejerciciosValidos.forEach(validarLimitesEjercicio);
 
   return ejerciciosValidos;
 }
@@ -331,10 +368,70 @@ function describirRunning(registro: RegistroRunning) {
 function describirGym(registro: RegistroGym) {
   const totalEjercicios = registro.ejercicios.length;
   const volumenTotal = registro.ejercicios.reduce(
-    (acumulado, ejercicio) => acumulado + ejercicio.series * ejercicio.repeticiones * ejercicio.pesoKg,
+    (acumulado, ejercicio) => acumulado + calcularVolumenEjercicio(ejercicio),
     0
   );
   return `${totalEjercicios} ejercicios - volumen ${Math.round(volumenTotal)} kg`;
+}
+
+/**
+ * Reemplaza los ejercicios de una sesion o rutina guardando primero los nuevos y borrando despues los
+ * anteriores. Si el guardado falla (corte de red, dato invalido), los ejercicios previos quedan intactos.
+ */
+async function reemplazarEjercicios(parametros: {
+  tabla: 'ejercicios_gym' | 'rutina_gym_semanal_ejercicios';
+  columnaPadre: 'sesion_id' | 'rutina_id';
+  padreId: string;
+  ejercicios: ReturnType<typeof sanitizarEjercicios>;
+  mensajeError: string;
+}): Promise<void> {
+  const { tabla, columnaPadre, padreId, ejercicios, mensajeError } = parametros;
+
+  const { data: ultimo, error: errorLectura } = await clienteSupabase
+    .from(tabla)
+    .select('orden')
+    .eq(columnaPadre, padreId)
+    .order('orden', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (errorLectura) {
+    throw crearErrorOperacion(mensajeError, errorLectura.message);
+  }
+
+  const ordenPrevio = (ultimo as { orden: number } | null)?.orden ?? 0;
+
+  const { error: errorInsercion } = await clienteSupabase.from(tabla).insert(
+    ejercicios.map((ejercicio, indice) => ({
+      [columnaPadre]: padreId,
+      nombre_ejercicio: ejercicio.nombre,
+      series: ejercicio.series,
+      repeticiones: ejercicio.repeticiones,
+      peso_kg: ejercicio.pesoKg,
+      orden: ordenPrevio + indice + 1,
+      notas: ejercicio.notas ?? null,
+    }))
+  );
+
+  if (errorInsercion) {
+    throw crearErrorOperacion(mensajeError, errorInsercion.message);
+  }
+
+  if (ordenPrevio === 0) {
+    return;
+  }
+
+  const { error: errorBorrado } = await clienteSupabase
+    .from(tabla)
+    .delete()
+    .eq(columnaPadre, padreId)
+    .lte('orden', ordenPrevio);
+
+  if (errorBorrado) {
+    // Se deshace la insercion para no dejar los ejercicios repetidos.
+    await clienteSupabase.from(tabla).delete().eq(columnaPadre, padreId).gt('orden', ordenPrevio);
+    throw crearErrorOperacion(mensajeError, errorBorrado.message);
+  }
 }
 
 function construirQueryRunningBase() {
@@ -499,15 +596,6 @@ export async function guardarRegistroGym(entrada: EntradaSesionGym): Promise<Reg
     if (error) {
       throw crearErrorOperacion('No pudimos actualizar la sesion de gimnasio', error.message);
     }
-
-    const { error: errorBorradoEjercicios } = await clienteSupabase
-      .from('ejercicios_gym')
-      .delete()
-      .eq('sesion_id', entrada.id);
-
-    if (errorBorradoEjercicios) {
-      throw crearErrorOperacion('No pudimos actualizar los ejercicios de la sesion', errorBorradoEjercicios.message);
-    }
   } else {
     const userId = await obtenerUsuarioAutenticadoId();
 
@@ -531,20 +619,20 @@ export async function guardarRegistroGym(entrada: EntradaSesionGym): Promise<Reg
     throw crearErrorOperacion('No se pudo resolver el identificador de la sesion.');
   }
 
-  const payloadEjercicios = ejercicios.map((ejercicio, indice) => ({
-    sesion_id: sesionId,
-    nombre_ejercicio: ejercicio.nombre,
-    series: ejercicio.series,
-    repeticiones: ejercicio.repeticiones,
-    peso_kg: ejercicio.pesoKg,
-    orden: indice + 1,
-    notas: ejercicio.notas ?? null,
-  }));
-
-  const { error: errorInsertEjercicios } = await clienteSupabase.from('ejercicios_gym').insert(payloadEjercicios);
-
-  if (errorInsertEjercicios) {
-    throw crearErrorOperacion('No pudimos guardar los ejercicios de la sesion', errorInsertEjercicios.message);
+  try {
+    await reemplazarEjercicios({
+      tabla: 'ejercicios_gym',
+      columnaPadre: 'sesion_id',
+      padreId: sesionId,
+      ejercicios,
+      mensajeError: 'No pudimos guardar los ejercicios de la sesion',
+    });
+  } catch (error) {
+    if (!entrada.id) {
+      // Era una sesion nueva: no dejarla vacia en el historial.
+      await clienteSupabase.from('sesiones_gym').delete().eq('id', sesionId);
+    }
+    throw error;
   }
 
   const sesion = await obtenerRegistroGym(sesionId);
@@ -606,7 +694,7 @@ export async function duplicarRegistroGym(id: string, fechaDestino = obtenerFech
     fechaSesion: fechaDestino,
     notas: sesionOriginal.notas,
     sesionDuplicadaDesde: sesionOriginal.id,
-    ejercicios: sesionOriginal.ejercicios,
+    ejercicios: reiniciarSeriesCompletadas(sesionOriginal.ejercicios),
   });
 }
 
@@ -694,6 +782,8 @@ export async function crearPlantillaGym(
   );
 
   if (errorEjercicios) {
+    // Sin ejercicios la plantilla no sirve y su nombre quedaria ocupado.
+    await clienteSupabase.from('plantillas_gym').delete().eq('id', plantilla.id);
     throw crearErrorOperacion('No pudimos guardar los ejercicios de la plantilla', errorEjercicios.message);
   }
 
@@ -743,6 +833,7 @@ export async function guardarRutinaGymSemanal(entrada: EntradaRutinaGymSemanal):
   };
 
   let rutinaId = entrada.id;
+  let esRutinaNueva = false;
 
   if (!rutinaId) {
     const rutinaExistente = await obtenerRutinaGymSemanalPorDia(entrada.diaSemana);
@@ -754,15 +845,6 @@ export async function guardarRutinaGymSemanal(entrada: EntradaRutinaGymSemanal):
 
     if (error) {
       throw crearErrorOperacion('No pudimos actualizar la rutina semanal de gym', error.message);
-    }
-
-    const { error: errorBorradoEjercicios } = await clienteSupabase
-      .from('rutina_gym_semanal_ejercicios')
-      .delete()
-      .eq('rutina_id', rutinaId);
-
-    if (errorBorradoEjercicios) {
-      throw crearErrorOperacion('No pudimos actualizar los ejercicios de la rutina semanal', errorBorradoEjercicios.message);
     }
   } else {
     const userId = await obtenerUsuarioAutenticadoId();
@@ -781,28 +863,26 @@ export async function guardarRutinaGymSemanal(entrada: EntradaRutinaGymSemanal):
     }
 
     rutinaId = (data as { id: string }).id;
+    esRutinaNueva = true;
   }
 
   if (!rutinaId) {
     throw crearErrorOperacion('No se pudo resolver el identificador de la rutina semanal.');
   }
 
-  const payloadEjercicios = ejercicios.map((ejercicio, indice) => ({
-    rutina_id: rutinaId,
-    nombre_ejercicio: ejercicio.nombre,
-    series: ejercicio.series,
-    repeticiones: ejercicio.repeticiones,
-    peso_kg: ejercicio.pesoKg,
-    orden: indice + 1,
-    notas: ejercicio.notas ?? null,
-  }));
-
-  const { error: errorInsertEjercicios } = await clienteSupabase
-    .from('rutina_gym_semanal_ejercicios')
-    .insert(payloadEjercicios);
-
-  if (errorInsertEjercicios) {
-    throw crearErrorOperacion('No pudimos guardar los ejercicios de la rutina semanal', errorInsertEjercicios.message);
+  try {
+    await reemplazarEjercicios({
+      tabla: 'rutina_gym_semanal_ejercicios',
+      columnaPadre: 'rutina_id',
+      padreId: rutinaId,
+      ejercicios,
+      mensajeError: 'No pudimos guardar los ejercicios de la rutina semanal',
+    });
+  } catch (error) {
+    if (esRutinaNueva) {
+      await clienteSupabase.from('rutinas_gym_semanales').delete().eq('id', rutinaId);
+    }
+    throw error;
   }
 
   const rutina = await obtenerRutinaGymSemanalPorDia(entrada.diaSemana);
@@ -921,7 +1001,8 @@ export function runningComoEntrenamiento(registro: RegistroRunning): Entrenamien
     modalidad: registro.tipo,
     fecha: registro.fechaSesion,
     distanciaKm: registro.distanciaKm,
-    duracionMin: Math.round(registro.duracionSegundos / 60),
+    // Sin redondear: en corridas cortas el redondeo cambiaba el ritmo (1 km en 4:20 daba 4:00 min/km).
+    duracionMin: registro.duracionSegundos / 60,
     notas: registro.notas,
   };
 }

@@ -107,7 +107,8 @@ export async function listarMensajesCoach(limit = 50): Promise<MensajeCoach[]> {
   const { data, error } = await clienteSupabase
     .from('coach_mensajes')
     .select('id, rol, contenido, propuesta, created_at')
-    .order('created_at', { ascending: true })
+    // Los ultimos `limit` mensajes: en orden ascendente se traian los mas viejos.
+    .order('created_at', { ascending: false })
     .limit(limit);
 
   if (error) {
@@ -117,7 +118,7 @@ export async function listarMensajesCoach(limit = 50): Promise<MensajeCoach[]> {
     throw new Error(`No pudimos cargar el historial del Coach: ${error.message}`);
   }
 
-  return ((data ?? []) as FilaMensajeCoach[]).map(mapearMensaje);
+  return ((data ?? []) as FilaMensajeCoach[]).map(mapearMensaje).reverse();
 }
 
 export async function guardarMensajeCoach(entrada: {

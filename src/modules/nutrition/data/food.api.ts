@@ -1,4 +1,5 @@
 import { clienteSupabase as supabase } from '@/src/shared/integrations/supabase/cliente-supabase';
+import { obtenerUsuarioAutenticadoId } from '@/src/shared/integrations/supabase/usuario-auth';
 import { obtenerFechaIsoActual } from '@/src/shared/utils/fechas';
 
 export interface FoodLog {
@@ -18,14 +19,13 @@ export async function addFoodLog(
   carbohidratos_estimados: number,
   proteinas_estimadas: number
 ): Promise<FoodLog> {
-  const { data: user } = await supabase.auth.getUser();
-  if (!user.user) throw new Error('Usuario no autenticado');
+  const userId = await obtenerUsuarioAutenticadoId();
 
   const { data, error } = await supabase
     .from('food_logs')
     .insert([
       {
-        user_id: user.user.id,
+        user_id: userId,
         descripcion,
         calorias_estimadas,
         carbohidratos_estimados,

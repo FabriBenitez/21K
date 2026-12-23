@@ -1,5 +1,6 @@
 import type { AuthError, Session, User } from '@supabase/supabase-js';
 import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
 import {
   createContext,
   useCallback,
@@ -9,6 +10,7 @@ import {
   useState,
   type PropsWithChildren,
 } from 'react';
+import { Platform } from 'react-native';
 
 import { clienteSupabase } from '@/src/shared/integrations/supabase/cliente-supabase';
 
@@ -264,6 +266,7 @@ export function ProveedorEstadoApp({ children }: PropsWithChildren) {
         provider: 'google',
         options: {
           redirectTo: enlaceConfirmacion,
+          skipBrowserRedirect: Platform.OS !== 'web',
         },
       });
 
@@ -271,11 +274,22 @@ export function ProveedorEstadoApp({ children }: PropsWithChildren) {
         return { ok: false, mensaje: normalizarMensajeError(error) };
       }
 
-      // signInWithOAuth con Expo Redirect no devuelve sesion de inmediato, 
-      // abre navegador. El deep link (procesarDeepLink) completara el flujo.
-      return { ok: true, mensaje: 'Redirigiendo a Google...' };
+      if (Platform.OS === 'web') {
+        return { ok: true, mensaje: 'Redirigiendo a Google...' };
+      }
+
+      // En el celular supabase-js solo arma la URL: hay que abrir el navegador y leer la vuelta.
+      const resultado = await WebBrowser.openAuthSessionAsync(data.url, enlaceConfirmacion);
+      if (resultado.type === 'success') {
+        if (!extraerCredencialesSesionDesdeUrl(resultado.url)) {
+          return { ok: false, mensaje: 'Google no completo el inicio de sesion. Intentalo nuevamente.' };
+        }
+        await procesarDeepLink(resultado.url);
+      }
+
+      return { ok: true };
     },
-    []
+    [procesarDeepLink]
   );
 
   const registrarCuenta = useCallback(
